@@ -18,10 +18,14 @@ import COS from 'cos-nodejs-sdk-v5';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(root, 'dist');
 const REQUIRED = ['COS_SECRET_ID', 'COS_SECRET_KEY', 'COS_BUCKET', 'COS_REGION'];
-const CONCURRENCY = 4;
-const MAX_RETRIES = 3;
+const CONCURRENCY = 3;
+const MAX_RETRIES = 5;
+const CHUNK_SIZE = 4 * 1024 * 1024;
 
-const missing = REQUIRED.filter((key) => !process.env[key]);
+// GitHub Secrets 粘贴时可能带入换行或空格，统一去掉
+const env = (key) => (process.env[key] || '').trim();
+
+const missing = REQUIRED.filter((key) => !env(key));
 if (missing.length) {
   console.error(`缺少环境变量：${missing.join('、')}`);
   console.error('请在 GitHub 仓库 Settings → Secrets and variables → Actions 中配置，或在本地命令行设置。');
@@ -32,9 +36,9 @@ if (!fs.existsSync(path.join(distDir, 'index.html'))) {
   process.exit(1);
 }
 
-const bucket = process.env.COS_BUCKET;
-const region = process.env.COS_REGION;
-const prefix = (process.env.COS_UPLOAD_PREFIX || '').replace(/^\/+|\/+$/g, '');
+const bucket = env('COS_BUCKET');
+const region = env('COS_REGION');
+const prefix = env('COS_UPLOAD_PREFIX').replace(/^\/+|\/+$/g, '');
 const keyFor = (relative) => (prefix ? `${prefix}/${relative}` : relative);
 
 const MIME = {
@@ -67,30 +71,29 @@ function collect(dir, base = '') {
 
 const files = collect(distDir).sort((a, b) => a.relative.localeCompare(b.relative));
 const cos = new COS({
-  SecretId: process.env.COS_SECRET_ID,
-  SecretKey: process.env.COS_SECRET_KEY
+  SecretId: env('COS_SECRET_ID'),
+  SecretKey: env('COS_SECRET_KEY'),
+  ChunkSize: CHUNK_SIZE,
+  ChunkParallelLimit: 2,
+  ChunkRetryTimes: 8
 });
 
-function putObject(file) {
-  return new Promise((resolve, reject) => {
-    cos.putObject(
-      {
-        Bucket: bucket,
-        Region: region,
-        Key: keyFor(file.relative),
-        Body: fs.createReadStream(file.absolute),
-        ContentType: MIME[path.extname(file.relative).toLowerCase()] || 'application/octet-stream',
-        CacheControl: cacheControl(file.relative)
-      },
-      (err, data) => (err ? reject(err) : resolve(data))
-    );
+function uploadOne(file) {
+  return cos.uploadFile({
+    Bucket: bucket,
+    Region: region,
+    Key: keyFor(file.relative),
+    FilePath: file.absolute,
+    SliceSize: CHUNK_SIZE,
+    ContentType: MIME[path.extname(file.relative).toLowerCase()] || 'application/octet-stream',
+    CacheControl: cacheControl(file.relative)
   });
 }
 
 async function upload(file) {
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
     try {
-      await putObject(file);
+      await uploadOne(file);
       return;
     } catch (err) {
       const detail = err?.message || String(err);
