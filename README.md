@@ -105,7 +105,7 @@ npm run build
 npm run deploy:cos
 ```
 
-上传脚本会为 `.webm` 设置 `video/webm`、为 `.json` 设置 `application/json`，并按文件类型设置缓存时间（HTML 不缓存、JSON 5 分钟、带 hash 的构建资源长期缓存）。大文件（超过 4 MB）会自动走分片上传，分片失败单独重试 8 次；脚本整体采用 3 并发、单文件最多重试 5 次，失败时返回非零退出码；它不会删除存储桶中的旧文件。环境变量值会自动去掉首尾空白。
+上传脚本会为 `.webm` 设置 `video/webm`、为 `.json` 设置 `application/json`，所有对象设置 `Content-Disposition: inline`（避免浏览器把 HTML 当成附件下载），并按文件类型设置缓存时间（HTML 不缓存、JSON 5 分钟、带 hash 的构建资源长期缓存）。超过 512 KB 的文件会按 512 KB 分片串行上传，分片失败重试 10 次、单文件最多重试 8 次，适合 GitHub Actions 到 COS 网络较慢的环境；失败时返回非零退出码，且不会删除存储桶中的旧文件。环境变量值会自动去掉首尾空白。
 
 ### 6. 验证线上站点
 

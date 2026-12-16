@@ -18,9 +18,9 @@ import COS from 'cos-nodejs-sdk-v5';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(root, 'dist');
 const REQUIRED = ['COS_SECRET_ID', 'COS_SECRET_KEY', 'COS_BUCKET', 'COS_REGION'];
-const CONCURRENCY = 3;
-const MAX_RETRIES = 5;
-const CHUNK_SIZE = 4 * 1024 * 1024;
+const CONCURRENCY = 1;
+const MAX_RETRIES = 8;
+const CHUNK_SIZE = 512 * 1024;
 
 // GitHub Secrets 粘贴时可能带入换行或空格，统一去掉
 const env = (key) => (process.env[key] || '').trim();
@@ -74,8 +74,9 @@ const cos = new COS({
   SecretId: env('COS_SECRET_ID'),
   SecretKey: env('COS_SECRET_KEY'),
   ChunkSize: CHUNK_SIZE,
-  ChunkParallelLimit: 2,
-  ChunkRetryTimes: 8
+  ChunkParallelLimit: 1,
+  ChunkRetryTimes: 10,
+  FileParallelLimit: 1
 });
 
 function uploadOne(file) {
@@ -86,6 +87,7 @@ function uploadOne(file) {
     FilePath: file.absolute,
     SliceSize: CHUNK_SIZE,
     ContentType: MIME[path.extname(file.relative).toLowerCase()] || 'application/octet-stream',
+    ContentDisposition: 'inline',
     CacheControl: cacheControl(file.relative)
   });
 }
