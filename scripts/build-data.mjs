@@ -1,0 +1,137 @@
+/**
+ * 将史密森尼 GVP（全球火山计划）原始 GeoJSON 转换为前端使用的精简数据。
+ *
+ * 输入：
+ *   data/raw/gvp.json        —— GVP WFS 导出的全新世火山数据
+ *   data/curated-zh.json     —— 著名火山的中文名称与简介
+ *   data/names-zh/*.json     —— 其余火山的中文名称（按批次拆分）
+ * 输出：
+ *   public/data/volcanoes.json  —— 列表与标记使用的基础数据
+ *   public/data/details.json    —— 按需加载的详情（地质摘要、照片、中文简介）
+ *
+ * 用法：npm run data
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tCountry, tEvidence, tRegion, tSubregion, tType, translateTectonic } from '../src/i18n.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const readJson = (p) => JSON.parse(fs.readFileSync(path.join(root, p), 'utf8'));
+const writeJson = (p, data) => {
+  const file = path.join(root, p);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(data), 'utf8');
+  console.log(`写入 ${p}（${(fs.statSync(file).size / 1024).toFixed(0)} KB）`);
+};
+
+const raw = readJson('data/raw/gvp.json');
+const curated = readJson('data/curated-zh.json');
+
+// 合并 data/names-zh/ 下的所有批次
+const namesDir = path.join(root, 'data/names-zh');
+const namesZh = {};
+const dupIds = [];
+for (const file of fs.readdirSync(namesDir).filter((f) => f.endsWith('.json')).sort()) {
+  const batch = readJson(`data/names-zh/${file}`);
+  for (const [id, zh] of Object.entries(batch)) {
+    if (namesZh[id] && namesZh[id] !== zh) dupIds.push(`${id}（${file}）`);
+    namesZh[id] = zh;
+  }
+}
+if (dupIds.length) console.warn('警告：names-zh 中存在重复且不一致的编号：', dupIds.join(', '));
+
+const clean = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v);
+const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+
+/** 为每座火山生成一句中文概述（依据 GVP 字段拼装） */
+const buildOverview = (v, name) => {
+  const sub = tSubregion(v.sr);
+  const place =
+    v.c === 'Undersea Features' ? sub || tRegion(v.r) : `${tCountry(v.c)}${sub ? `的${sub}` : ''}`;
+  const type = v.t ? tType(v.t) : '火山';
+  const el =
+    v.el === null
+      ? ''
+      : v.el < 0
+        ? `，山顶位于海平面以下 ${Math.abs(v.el)} 米`
+        : `，海拔 ${v.el} 米`;
+  const erupt =
+    v.y === null
+      ? '最近一次喷发的年代不明'
+      : v.y < 0
+        ? `最近一次喷发约在公元前 ${Math.abs(v.y)} 年`
+        : `最近一次喷发在 ${v.y} 年`;
+  const ev = v.ev ? `，${tEvidence(v.ev)}` : '';
+  const tec = v.ts ? `构造背景为${translateTectonic(v.ts)}。` : '';
+  return `${name}位于${place}，是一座${type}${el}。${erupt}${ev}。${tec}`;
+};
+
+const list = [];
+const details = {};
+
+for (const f of raw.features) {
+  const p = f.properties;
+  const id = String(p.Volcano_Number);
+  const [lon, lat] = f.geometry.coordinates;
+  const cur = curated[id] || null;
+  const zhName = cur?.zh || namesZh[id] || null;
+
+  const v = {
+    id,
+    n: clean(p.Volcano_Name),
+    zh: zhName,
+    c: clean(p.Country) || null,
+    r: clean(p.Region) || null,
+    sr: clean(p.Subregion) || null,
+    la: num(p.Latitude ?? lat),
+    lo: num(p.Longitude ?? lon),
+    el: num(p.Elevation),
+    y: num(p.Last_Eruption_Year),
+    t: clean(p.Primary_Volcano_Type) || null,
+    lf: clean(p.Volcanic_Landform) || null,
+    ev: clean(p.Evidence_Category) || null,
+    ts: clean(p.Tectonic_Setting) || null,
+    rock: clean(p.Major_Rock_Type) || null,
+    ft: Boolean(cur)
+  };
+  list.push(v);
+
+  details[id] = {
+    s: clean(p.Geological_Summary) || null,
+    p: p.Primary_Photo_Link || null,
+    pc: clean(p.Primary_Photo_Caption) || null,
+    pcr: clean(p.Primary_Photo_Credit) || null,
+    d: cur ? cur.desc : null,
+    tg: cur ? cur.tags || [] : [],
+    o: buildOverview(v, zhName || v.n)
+  };
+}
+
+const knownIds = new Set(list.map((v) => v.id));
+const unknownCurated = Object.keys(curated).filter((id) => !knownIds.has(id));
+if (unknownCurated.length) {
+  console.warn('警告：curated-zh.json 中存在数据集中没有的火山编号：', unknownCurated.join(', '));
+}
+const unknownNames = Object.keys(namesZh).filter((id) => !knownIds.has(id));
+if (unknownNames.length) {
+  console.warn('警告：names-zh 中存在数据集中没有的火山编号：', unknownNames.join(', '));
+}
+const noZh = list.filter((v) => !v.zh).map((v) => `${v.id} ${v.n}`);
+if (noZh.length) {
+  console.warn(`警告：${noZh.length} 座火山缺少中文名：`, noZh.slice(0, 20).join(', '));
+} else {
+  console.log('全部火山均已有中文名');
+}
+
+list.sort((a, b) => (b.ft - a.ft) || ((b.y ?? -99999) - (a.y ?? -99999)));
+writeJson('public/data/volcanoes.json', list);
+writeJson('public/data/details.json', details);
+
+const stat = (label, fn) => console.log(`${label}: ${list.filter(fn).length}`);
+console.log(`火山总数: ${list.length}，其中著名火山: ${list.filter((v) => v.ft).length}`);
+stat('2000 年后喷发', (v) => v.y !== null && v.y >= 2000);
+stat('1900–1999 年喷发', (v) => v.y !== null && v.y >= 1900 && v.y < 2000);
+stat('公元 1–1899 年喷发', (v) => v.y !== null && v.y > 0 && v.y < 1900);
+stat('年代不明/全新世', (v) => v.y === null || v.y <= 0);
+stat('海底火山（海拔为负）', (v) => v.el !== null && v.el < 0);

@@ -1,0 +1,72 @@
+{
+  "clips": [
+    {
+      "id": "kilauea",
+      "title": "基拉韦厄火山熔岩喷泉（2025）",
+      "desc": "2025 年 4 月 22 日基拉韦厄火山第 18 幕喷发的熔岩喷泉。",
+      "volcano": "基拉韦厄火山",
+      "src": "kilauea.webm",
+      "volcanoIds": ["332010"],
+      "credit": "美国地质调查局（USGS），H. Winslow、M. Patrick",
+      "license": "公有领域",
+      "source": "https://commons.wikimedia.org/wiki/File:April_22,_2025_%E2%80%94_K%C4%ABlauea_Episode_18_Lava_Fountaining_Video.webm"
+    },
+    {
+      "id": "kanlaon",
+      "title": "坎拉翁火山爆炸式喷发（2025）",
+      "desc": "2025 年 4 月 8 日菲律宾坎拉翁火山的爆炸式喷发，由监测摄像头拍摄。",
+      "volcano": "坎拉翁火山",
+      "src": "kanlaon.webm",
+      "volcanoIds": ["272020"],
+      "credit": "菲律宾火山与地震研究所（PHIVOLCS）",
+      "license": "公有领域",
+      "source": "https://commons.wikimedia.org/wiki/File:An_explosive_eruption_occurred_at_Kanlaon_Volcano_on_April_8,_2025_(full_view).webm"
+    },
+    {
+      "id": "taal",
+      "title": "塔尔火山喷发（2021）",
+      "desc": "2021 年塔尔火山喷发，由 IP 摄像头拍摄。",
+      "volcano": "塔尔火山",
+      "src": "taal.webm",
+      "volcanoIds": ["273070"],
+      "credit": "菲律宾火山与地震研究所（PHIVOLCS）",
+      "license": "公有领域",
+      "source": "https://commons.wikimedia.org/wiki/File:Taal_volcano_2021_eruption_captured_using_IP_camera.webm"
+    },
+    {
+      "id": "erta-ale",
+      "title": "尔塔阿雷火山熔岩湖",
+      "desc": "埃塞俄比亚尔塔阿雷火山的熔岩湖。",
+      "volcano": "尔塔阿雷火山",
+      "src": "erta-ale.webm",
+      "volcanoIds": ["221080"],
+      "credit": "Alton Chang",
+      "license": "CC BY 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "source": "https://commons.wikimedia.org/wiki/File:Erta_Ale_Volcano,_Ethiopia.webm"
+    },
+    {
+      "id": "yasur",
+      "title": "亚苏尔火山喷发",
+      "desc": "瓦努阿图亚苏尔火山的持续喷发。",
+      "volcano": "亚苏尔火山",
+      "src": "yasur.webm",
+      "volcanoIds": ["257100"],
+      "credit": "roland lubiger",
+      "license": "CC BY 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "source": "https://commons.wikimedia.org/wiki/File:Morgengrauen_am_Yasur_Vulkan.webm"
+    },
+    {
+      "id": "tonga",
+      "title": "汤加火山海啸传播动画（2022）",
+      "desc": "2022 年 1 月 15 日洪阿哈阿帕伊岛火山喷发引发海啸的传播动画。",
+      "volcano": "洪阿哈阿帕伊岛火山",
+      "src": "tonga.webm",
+      "volcanoIds": ["243040"],
+      "credit": "NOAA 太平洋海洋环境实验室（PMEL）",
+      "license": "公有领域",
+      "source": "https://commons.wikimedia.org/wiki/File:January_15,_2022_Tonga_volcano-generated_tsunami_propagation.webm"
+    }
+  ]
+}

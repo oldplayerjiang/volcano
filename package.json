@@ -1,0 +1,21 @@
+{
+  "name": "volcano-globe",
+  "private": true,
+  "version": "1.0.0",
+  "description": "基于 three.js 的全球火山 3D 地球可视化",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "data": "node scripts/build-data.mjs",
+    "deploy:cos": "node scripts/deploy-cos.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "cos-nodejs-sdk-v5": "^3.0.0",
+    "vite": "^5.4.11"
+  }
+}

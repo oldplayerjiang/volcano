@@ -1,0 +1,202 @@
+import * as THREE from 'three';
+import './style.css';
+import { Globe } from './globe.js';
+import { VolcanoLayer } from './volcanoLayer.js';
+import { UI } from './ui.js';
+
+const BASE = import.meta.env.BASE_URL;
+
+const canvas = document.getElementById('globe');
+const loadingEl = document.getElementById('loading');
+
+let ui = null;
+let globeReady = false;
+let dataReady = false;
+
+function hideLoading() {
+  if (globeReady && dataReady) loadingEl.classList.add('is-hidden');
+}
+
+function showFatal(message) {
+  loadingEl.querySelector('p').textContent = message;
+  loadingEl.querySelector('.loading-ring').style.display = 'none';
+}
+
+async function fetchJson(path) {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) throw new Error(`${path} 加载失败（${res.status}）`);
+  return res.json();
+}
+
+const globe = new Globe(canvas, {
+  onReady: () => {
+    globeReady = true;
+    hideLoading();
+  },
+  onAutoRotateChange: (on) => ui?.setAutoRotate(on)
+});
+
+// 贴图加载异常时的兜底，避免遮罩一直不消失
+setTimeout(() => {
+  globeReady = true;
+  hideLoading();
+}, 15000);
+
+globe.loadPlates().catch((err) => console.warn(err));
+
+/** 根据侧边栏与详情面板的可见情况调整画面中心 */
+function updateLayout(immediate = false) {
+  const w = window.innerWidth;
+  if (w <= 900) {
+    globe.setViewShift(0, immediate);
+    return;
+  }
+  const sidebarRight = document.getElementById('sidebar').getBoundingClientRect().right;
+  const detail = document.getElementById('detail');
+  const right = ui && ui.detailOpen ? w - detail.getBoundingClientRect().width - 16 : w;
+  const center = (sidebarRight + right) / 2;
+  globe.setViewShift(w / 2 - center, immediate);
+}
+
+async function start() {
+  const [list, details] = await Promise.all([
+    fetchJson('data/volcanoes.json'),
+    fetchJson('data/details.json').catch((err) => {
+      console.warn(err);
+      return {};
+    })
+  ]);
+
+  const layer = new VolcanoLayer(globe, list);
+  const indexById = new Map(list.map((v, i) => [v.id, i]));
+
+  function select(v) {
+    if (!v) {
+      layer.setSelected(-1);
+      ui.select(null);
+      history.replaceState(null, '', location.pathname + location.search);
+      updateLayout();
+      return;
+    }
+    layer.setSelected(indexById.get(v.id));
+    ui.select(v);
+    globe.flyTo(v.la, v.lo);
+    history.replaceState(null, '', `#v=${v.id}`);
+  }
+
+  ui = new UI({
+    list,
+    detailsPromise: Promise.resolve(details),
+    onSelect: select,
+    onClose: () => select(null),
+    onLocate: (v) => globe.flyTo(v.la, v.lo),
+    onLayoutChange: () => updateLayout()
+  });
+
+  const recent = list.filter((v) => v.y !== null && v.y >= 2000).length;
+  ui.setStats(`共 ${list.length} 座全新世火山 · ${recent} 座自 2000 年以来喷发`);
+
+  // ---------- 指针交互 ----------
+  let down = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    canvas.classList.add('is-dragging');
+    ui.hideTooltip();
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    if (e.buttons) {
+      layer.setHover(-1);
+      ui.hideTooltip();
+      return;
+    }
+    const idx = layer.pick(e.clientX, e.clientY);
+    layer.setHover(idx);
+    canvas.classList.toggle('is-pointer', idx >= 0);
+    if (idx >= 0) ui.showTooltip(list[idx], e.clientX, e.clientY);
+    else ui.hideTooltip();
+  });
+
+  canvas.addEventListener('pointerleave', () => {
+    layer.setHover(-1);
+    ui.hideTooltip();
+  });
+
+  canvas.addEventListener('pointerup', (e) => {
+    canvas.classList.remove('is-dragging');
+    if (!down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    const elapsed = performance.now() - down.t;
+    down = null;
+    if (moved > 6 || elapsed > 600) return;
+    const idx = layer.pick(e.clientX, e.clientY, e.pointerType === 'touch' ? 24 : 12);
+    if (idx >= 0) select(list[idx]);
+  });
+
+  // ---------- 控制条 ----------
+  const rotateBtn = document.getElementById('toggle-rotate');
+  const platesBtn = document.getElementById('toggle-plates');
+  const resetBtn = document.getElementById('btn-reset');
+
+  rotateBtn.addEventListener('click', () => globe.setAutoRotate(!globe.controls.autoRotate));
+  platesBtn.addEventListener('click', () => {
+    const on = !platesBtn.classList.contains('is-on');
+    platesBtn.classList.toggle('is-on', on);
+    platesBtn.setAttribute('aria-pressed', String(on));
+    globe.setPlatesVisible(on);
+  });
+  resetBtn.addEventListener('click', () => {
+    select(null);
+    globe.resetView();
+    globe.setAutoRotate(true);
+  });
+
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    globe.setAutoRotate(false);
+  }
+
+  // ---------- 渲染循环 ----------
+  const clock = new THREE.Clock();
+  const pos = { x: 0, y: 0 };
+  function animate() {
+    const dt = Math.min(clock.getDelta(), 0.1);
+    const t = clock.elapsedTime;
+    globe.update(dt);
+    layer.update(t, dt);
+    if (layer.selectedIndex >= 0) {
+      ui.updateLabel(pos, layer.getScreenPosition(layer.selectedIndex, pos));
+    }
+    globe.render();
+    requestAnimationFrame(animate);
+  }
+
+  window.addEventListener('resize', () => {
+    globe.resize();
+    updateLayout();
+  });
+
+  updateLayout(true);
+  dataReady = true;
+  hideLoading();
+  animate();
+
+  // ---------- 地址栏深链：#v=火山编号 ----------
+  const selectFromHash = () => {
+    const id = new URLSearchParams(location.hash.replace(/^#/, '')).get('v');
+    const idx = id ? indexById.get(id) : undefined;
+    if (idx !== undefined) select(list[idx]);
+  };
+  window.addEventListener('hashchange', selectFromHash);
+  selectFromHash();
+
+  // 开发模式下暴露内部对象，便于调试与自动化检查
+  if (import.meta.env.DEV) {
+    window.__volcanoApp = { globe, layer, list, ui, select };
+  }
+}
+
+start().catch((err) => {
+  console.error(err);
+  showFatal(`加载失败：${err.message}。请刷新页面重试。`);
+});
