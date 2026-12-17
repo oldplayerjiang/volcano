@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "data": "node scripts/build-data.mjs",
+    "posters": "node scripts/generate-posters.mjs",
     "deploy:cos": "node scripts/deploy-cos.mjs"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "cos-nodejs-sdk-v5": "^3.0.0",
+    "pinyin-pro": "^3.29.5",
     "vite": "^5.4.11"
   }
 }

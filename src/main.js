@@ -33,7 +33,14 @@ const globe = new Globe(canvas, {
     globeReady = true;
     hideLoading();
   },
-  onAutoRotateChange: (on) => ui?.setAutoRotate(on)
+  onAutoRotateChange: (on) => ui?.setAutoRotate(on),
+  onHighDetailChange: (on) => {
+    const btn = document.getElementById('toggle-hd');
+    if (!btn) return;
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', String(on));
+    localStorage.setItem('volcano-globe-hd', on ? '1' : '0');
+  }
 });
 
 // 贴图加载异常时的兜底，避免遮罩一直不消失
@@ -59,13 +66,29 @@ function updateLayout(immediate = false) {
 }
 
 async function start() {
-  const [list, details] = await Promise.all([
-    fetchJson('data/volcanoes.json'),
-    fetchJson('data/details.json').catch((err) => {
+  let legacyDetails = null;
+  const loadDetailsCore = async () => {
+    try {
+      return await fetchJson('data/details-core.json');
+    } catch (err) {
       console.warn(err);
-      return {};
-    })
-  ]);
+      legacyDetails = await fetchJson('data/details.json').catch(() => ({}));
+      return legacyDetails;
+    }
+  };
+  const [list, details] = await Promise.all([fetchJson('data/volcanoes.json'), loadDetailsCore()]);
+
+  let summariesCache = null;
+  const loadSummaries = async () => {
+    if (summariesCache) return summariesCache;
+    try {
+      summariesCache = await fetchJson('data/details-summary.json');
+    } catch (err) {
+      console.warn(err);
+      summariesCache = legacyDetails || (await fetchJson('data/details.json').catch(() => ({})));
+    }
+    return summariesCache;
+  };
 
   const layer = new VolcanoLayer(globe, list);
   const indexById = new Map(list.map((v, i) => [v.id, i]));
@@ -87,6 +110,7 @@ async function start() {
   ui = new UI({
     list,
     detailsPromise: Promise.resolve(details),
+    loadSummaries,
     onSelect: select,
     onClose: () => select(null),
     onLocate: (v) => globe.flyTo(v.la, v.lo),
@@ -138,6 +162,7 @@ async function start() {
   const rotateBtn = document.getElementById('toggle-rotate');
   const platesBtn = document.getElementById('toggle-plates');
   const resetBtn = document.getElementById('btn-reset');
+  const hdBtn = document.getElementById('toggle-hd');
 
   rotateBtn.addEventListener('click', () => globe.setAutoRotate(!globe.controls.autoRotate));
   platesBtn.addEventListener('click', () => {
@@ -151,6 +176,17 @@ async function start() {
     globe.resetView();
     globe.setAutoRotate(true);
   });
+
+  if (!globe.canUseHighDetail) {
+    hdBtn.disabled = true;
+    hdBtn.title = '当前设备不支持 8K 地表贴图';
+  }
+  hdBtn.addEventListener('click', () => {
+    if (hdBtn.disabled) return;
+    globe.setHighDetail(!globe.hdEnabled);
+  });
+  const savedHd = localStorage.getItem('volcano-globe-hd');
+  globe.setHighDetail(savedHd === null ? globe.canUseHighDetail : savedHd === '1');
 
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     globe.setAutoRotate(false);

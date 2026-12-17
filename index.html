@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>全球火山 · three.js 3D 地球</title>
     <meta
       name="description"
@@ -41,6 +42,23 @@
             <button class="tab" data-tab="recent" role="tab" type="button">近期喷发</button>
             <button class="tab" data-tab="all" role="tab" type="button">全部</button>
           </div>
+          <div class="filters">
+            <label class="filter">
+              <span>国家</span>
+              <select id="filter-country"><option value="">全部国家</option></select>
+            </label>
+            <label class="filter">
+              <span>活动</span>
+              <select id="filter-activity">
+                <option value="">全部时段</option>
+                <option value="recent">2000 年后</option>
+                <option value="c20">1900–1999</option>
+                <option value="historic">1–1899</option>
+                <option value="holocene">全新世/不明</option>
+              </select>
+            </label>
+            <button class="filter-reset" id="filter-reset" type="button">重置</button>
+          </div>
         </div>
         <div class="list" id="list" role="list"></div>
         <div class="legend" id="legend" aria-label="图例"></div>
@@ -51,6 +69,7 @@
       <div class="controls" id="controls">
         <button class="chip is-on" id="toggle-rotate" type="button" aria-pressed="true">自动旋转</button>
         <button class="chip" id="toggle-plates" type="button" aria-pressed="false">板块边界</button>
+        <button class="chip" id="toggle-hd" type="button" aria-pressed="false">高清地表</button>
         <button class="chip" id="btn-reset" type="button">重置视角</button>
       </div>
 

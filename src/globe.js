@@ -24,7 +24,7 @@ const _proj = new THREE.Vector3();
 export class Globe {
   /**
    * @param {HTMLCanvasElement} canvas
-   * @param {{ onReady?: () => void, onAutoRotateChange?: (on: boolean) => void }} [hooks]
+   * @param {{ onReady?: () => void, onAutoRotateChange?: (on: boolean) => void, onHighDetailChange?: (on: boolean) => void }} [hooks]
    */
   constructor(canvas, hooks = {}) {
     this.canvas = canvas;
@@ -34,11 +34,17 @@ export class Globe {
     this.viewShift = 0;
     this.viewShiftTarget = 0;
     this.tween = null;
+    this.textures = {};
+    this.currentColor = '4k';
+    this.canUseHighDetail = false;
+    this.hdEnabled = false;
+    this._highDetailLoading = false;
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;
+    this.canUseHighDetail = renderer.capabilities.maxTextureSize >= 8192;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
@@ -128,25 +134,30 @@ export class Globe {
     const loader = new THREE.TextureLoader(manager);
     const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
 
-    // 显卡支持 8K 贴图时使用 8K 地表影像，否则退回 4K
-    const colorFile = this.renderer.capabilities.maxTextureSize >= 8192 ? 'earth_8k.jpg' : 'earth_4k.jpg';
-    const colorMap = loader.load(`${BASE}textures/${colorFile}`);
-    colorMap.colorSpace = THREE.SRGBColorSpace;
-    colorMap.anisotropy = anisotropy;
+    const loadColor = (file) => {
+      const texture = loader.load(`${BASE}textures/${file}`);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = anisotropy;
+      return texture;
+    };
+
+    // 先加载 4K 保证首屏可用，8K 在后台异步替换，失败时继续保留 4K
+    this.textures['4k'] = loadColor('earth_4k.jpg');
+    this.currentColor = '4k';
+    this.hdEnabled = this.canUseHighDetail;
 
     const normalMap = loader.load(`${BASE}textures/earth_normal_2048.jpg`);
     normalMap.anisotropy = anisotropy;
-    const specularMap = loader.load(`${BASE}textures/earth_water_4k.png`);
+    const specularMap = loader.load(`${BASE}textures/earth_water_4k.webp`);
     specularMap.anisotropy = anisotropy;
-
-    const cloudsMap = loader.load(`${BASE}textures/earth_clouds_4k.png`);
+    const cloudsMap = loader.load(`${BASE}textures/earth_clouds_4k.webp`);
     cloudsMap.colorSpace = THREE.SRGBColorSpace;
     cloudsMap.anisotropy = anisotropy;
 
     this.earth = new THREE.Mesh(
       new THREE.SphereGeometry(1, 160, 160),
       new THREE.MeshPhongMaterial({
-        map: colorMap,
+        map: this.textures['4k'],
         normalMap,
         normalScale: new THREE.Vector2(0.55, 0.55),
         specularMap,
@@ -167,6 +178,52 @@ export class Globe {
     );
     this.clouds.renderOrder = 1;
     this.scene.add(this.clouds);
+
+    if (this.hdEnabled) this._loadHighDetail();
+  }
+
+  _applyColorTexture(key) {
+    if (!this.earth || !this.textures[key] || this.currentColor === key) return;
+    this.earth.material.map = this.textures[key];
+    this.earth.material.needsUpdate = true;
+    this.currentColor = key;
+  }
+
+  _loadHighDetail() {
+    if (!this.canUseHighDetail) return;
+    if (this.textures['8k']) {
+      this._applyColorTexture('8k');
+      return;
+    }
+    if (this._highDetailLoading) return;
+    this._highDetailLoading = true;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      `${BASE}textures/earth_8k.jpg`,
+      (texture) => {
+        this._highDetailLoading = false;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+        this.textures['8k'] = texture;
+        if (this.hdEnabled) this._applyColorTexture('8k');
+      },
+      undefined,
+      () => {
+        this._highDetailLoading = false;
+        console.warn('8K 地表贴图加载失败，已保持 4K');
+        this.hdEnabled = false;
+        this.hooks.onHighDetailChange?.(false);
+      }
+    );
+  }
+
+  setHighDetail(on) {
+    if (!this.earth) return;
+    const enabled = Boolean(on) && this.canUseHighDetail;
+    this.hdEnabled = enabled;
+    if (enabled) this._loadHighDetail();
+    else this._applyColorTexture('4k');
+    this.hooks.onHighDetailChange?.(enabled);
   }
 
   _buildAtmosphere() {

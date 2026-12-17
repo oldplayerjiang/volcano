@@ -30,18 +30,22 @@ export class UI {
    * @param {() => void} options.onClose
    * @param {(v: object) => void} options.onLocate
    * @param {() => void} options.onLayoutChange
+   * @param {() => Promise<object>} [options.loadSummaries]
    */
-  constructor({ list, detailsPromise, onSelect, onClose, onLocate, onLayoutChange }) {
+  constructor({ list, detailsPromise, onSelect, onClose, onLocate, onLayoutChange, loadSummaries }) {
     this.list = list;
     this.onSelect = onSelect;
     this.onClose = onClose;
     this.onLocate = onLocate;
     this.onLayoutChange = onLayoutChange;
+    this.loadSummaries = loadSummaries || null;
     this.detailsPromise = detailsPromise || Promise.resolve({});
     this.details = null;
+    this.summaries = null;
 
     this.tab = 'featured';
     this.query = '';
+    this.filters = { country: '', activity: '' };
     this.filtered = [];
     this.rendered = 0;
     this.selectedId = null;
@@ -52,7 +56,7 @@ export class UI {
     this.renderToken = 0;
 
     for (const v of list) {
-      v._s = [v.n, v.zh, v.c, tCountry(v.c), v.r, tRegion(v.r), v.sr, tSubregion(v.sr)]
+      v._s = [v.n, v.zh, v.py, v.c, tCountry(v.c), v.r, tRegion(v.r), v.sr, tSubregion(v.sr)]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
@@ -62,6 +66,9 @@ export class UI {
       sidebar: document.getElementById('sidebar'),
       search: document.getElementById('search'),
       tabs: [...document.querySelectorAll('.tab')],
+      country: document.getElementById('filter-country'),
+      activity: document.getElementById('filter-activity'),
+      filterReset: document.getElementById('filter-reset'),
       list: document.getElementById('list'),
       legend: document.getElementById('legend'),
       detail: document.getElementById('detail'),
@@ -77,6 +84,13 @@ export class UI {
       videoDesc: document.getElementById('video-desc'),
       videoCredit: document.getElementById('video-credit')
     };
+
+    const countries = [...new Set(this.list.map((v) => v.c).filter(Boolean))]
+      .map((c) => [c, tCountry(c)])
+      .sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'));
+    this.el.country.innerHTML =
+      '<option value="">全部国家</option>' +
+      countries.map(([c, zh]) => `<option value="${esc(c)}">${esc(zh)}</option>`).join('');
 
     this._bind();
     this._renderLegend();
@@ -99,6 +113,25 @@ export class UI {
         this.renderList();
       });
     }
+
+    el.country.addEventListener('change', () => {
+      this.filters.country = el.country.value;
+      this.renderList();
+    });
+    el.activity.addEventListener('change', () => {
+      this.filters.activity = el.activity.value;
+      this.renderList();
+    });
+    el.filterReset.addEventListener('click', () => {
+      this.query = '';
+      el.search.value = '';
+      this.filters = { country: '', activity: '' };
+      el.country.value = '';
+      el.activity.value = '';
+      this.tab = 'featured';
+      for (const t of el.tabs) t.classList.toggle('is-active', t.dataset.tab === 'featured');
+      this.renderList();
+    });
 
     el.list.addEventListener('click', (e) => {
       const more = e.target.closest('.list-more');
@@ -184,16 +217,17 @@ export class UI {
 
   renderList() {
     const q = this.query.trim().toLowerCase();
-    let items;
+    // 搜索优先于标签页（保持原有语义），筛选条件与两者叠加
+    let items = this.list;
     if (q) {
-      items = this.list.filter((v) => v._s.includes(q));
+      items = items.filter((v) => v._s.includes(q));
     } else if (this.tab === 'featured') {
-      items = this.list.filter((v) => v.ft);
+      items = items.filter((v) => v.ft);
     } else if (this.tab === 'recent') {
-      items = this.list.filter((v) => v.y !== null && v.y >= 2000);
-    } else {
-      items = this.list;
+      items = items.filter((v) => v.y !== null && v.y >= 2000);
     }
+    if (this.filters.country) items = items.filter((v) => v.c === this.filters.country);
+    if (this.filters.activity) items = items.filter((v) => activityClass(v.y).key === this.filters.activity);
     this.filtered = items;
     this.rendered = 0;
     this.el.list.innerHTML = '';
@@ -364,18 +398,42 @@ export class UI {
         </section>`;
     }
 
-    if (d?.s) {
+    if (d?.s || d?.hs) {
       body.querySelector('[data-slot="summary"]').innerHTML = `
         <section class="block">
           <h3>地质摘要</h3>
           <details class="summary-toggle">
             <summary>查看英文原文（来自史密森尼全球火山计划 GVP）</summary>
-            <p class="summary">${esc(d.s)}</p>
+            <p class="summary" data-role="summary-text">${d?.s ? esc(d.s) : '展开后加载…'}</p>
           </details>
         </section>`;
+      const toggle = body.querySelector('.summary-toggle');
+      toggle.addEventListener('toggle', () => {
+        if (toggle.open && !d?.s) this._ensureSummary(v.id, toggle.querySelector('[data-role="summary-text"]'));
+      });
     }
 
     this._refreshMedia();
+  }
+
+  async _ensureSummary(id, target) {
+    if (!this.loadSummaries) {
+      target.textContent = '暂无英文摘要';
+      return;
+    }
+    if (!this.summaries) {
+      target.textContent = '正在加载英文摘要…';
+      const token = this.renderToken;
+      try {
+        this.summaries = await this.loadSummaries();
+      } catch (err) {
+        console.warn(err);
+        target.textContent = '英文摘要加载失败';
+        return;
+      }
+      if (token !== this.renderToken || !target.isConnected) return;
+    }
+    target.textContent = this.summaries[id]?.s || '暂无英文摘要';
   }
 
   /* ---------- 影像 ---------- */

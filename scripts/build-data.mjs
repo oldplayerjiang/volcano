@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pinyin } from 'pinyin-pro';
 import { tCountry, tEvidence, tRegion, tSubregion, tType, translateTectonic } from '../src/i18n.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,6 +44,12 @@ if (dupIds.length) console.warn('警告：names-zh 中存在重复且不一致�
 
 const clean = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v);
 const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+const pinyinFor = (text) => {
+  if (!text) return '';
+  const full = pinyin(text, { toneType: 'none', type: 'array' }).join('');
+  const initials = pinyin(text, { pattern: 'first', toneType: 'none', type: 'array' }).join('');
+  return `${full} ${initials}`;
+};
 
 /** 为每座火山生成一句中文概述（依据 GVP 字段拼装） */
 const buildOverview = (v, name) => {
@@ -69,6 +76,8 @@ const buildOverview = (v, name) => {
 
 const list = [];
 const details = {};
+const detailsCore = {};
+const detailsSummary = {};
 
 for (const f of raw.features) {
   const p = f.properties;
@@ -81,6 +90,7 @@ for (const f of raw.features) {
     id,
     n: clean(p.Volcano_Name),
     zh: zhName,
+    py: pinyinFor(zhName),
     c: clean(p.Country) || null,
     r: clean(p.Region) || null,
     sr: clean(p.Subregion) || null,
@@ -97,15 +107,19 @@ for (const f of raw.features) {
   };
   list.push(v);
 
-  details[id] = {
-    s: clean(p.Geological_Summary) || null,
+  const summary = clean(p.Geological_Summary) || null;
+  const core = {
     p: p.Primary_Photo_Link || null,
     pc: clean(p.Primary_Photo_Caption) || null,
     pcr: clean(p.Primary_Photo_Credit) || null,
     d: cur ? cur.desc : null,
     tg: cur ? cur.tags || [] : [],
-    o: buildOverview(v, zhName || v.n)
+    o: buildOverview(v, zhName || v.n),
+    hs: Boolean(summary)
   };
+  detailsCore[id] = core;
+  details[id] = { s: summary, ...core };
+  if (summary) detailsSummary[id] = { s: summary };
 }
 
 const knownIds = new Set(list.map((v) => v.id));
@@ -127,6 +141,8 @@ if (noZh.length) {
 list.sort((a, b) => (b.ft - a.ft) || ((b.y ?? -99999) - (a.y ?? -99999)));
 writeJson('public/data/volcanoes.json', list);
 writeJson('public/data/details.json', details);
+writeJson('public/data/details-core.json', detailsCore);
+writeJson('public/data/details-summary.json', detailsSummary);
 
 const stat = (label, fn) => console.log(`${label}: ${list.filter(fn).length}`);
 console.log(`火山总数: ${list.length}，其中著名火山: ${list.filter((v) => v.ft).length}`);

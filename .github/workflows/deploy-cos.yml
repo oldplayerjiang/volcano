@@ -40,3 +40,5 @@ jobs:
           COS_BUCKET: ${{ secrets.COS_BUCKET }}
           COS_REGION: ${{ secrets.COS_REGION }}
           COS_UPLOAD_PREFIX: ${{ secrets.COS_UPLOAD_PREFIX }}
+          COS_UPLOAD_ONLY: ${{ vars.COS_UPLOAD_ONLY }}
+          COS_FORCE_UPLOAD: ${{ vars.COS_FORCE_UPLOAD }}

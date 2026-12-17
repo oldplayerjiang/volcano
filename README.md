@@ -9,9 +9,10 @@
 - **定位**：选中后镜头沿大圆飞向该火山，地址栏写入 `#v=火山编号`，可直接分享深链。
 - **详情面板**：实拍照片、中文简介、海拔、最近喷发、火山类型、经纬度、构造背景、岩石类型等信息，并提供高德地图、OpenStreetMap、Google 地图与 GVP 原始页面链接。
 - **全中文**：1209 座火山全部有中文名称，火山区、火山亚区、国家/地区、火山类型、岩石类型等字段均为中文。
-- **搜索与筛选**：按中英文名称或国家/地区搜索，提供“著名火山 / 近期喷发 / 全部”三个标签页。
-- **影像**：详情面板只播放**该火山自己的实拍视频**；没有视频的火山只展示实拍照片，不会播放其他火山的视频。右上角“火山影像”可浏览全部片段。
-- **其他**：板块边界开关、自动旋转开关、重置视角。
+- **搜索与筛选**：按中文名、拼音/首字母、英文名或国家/地区搜索，可按国家和活动时段筛选，提供“著名火山 / 近期喷发 / 全部”三个标签页。
+- **影像**：详情面板只播放**该火山自己的实拍视频**（带封面海报）；没有视频的火山只展示实拍照片，不会播放其他火山的视频。右上角“火山影像”可浏览全部片段。
+- **性能**：云层与水体贴图使用 WebP，地表默认加载 4K、支持切换 8K 高清并在失败时回退；详情英文地质摘要按需加载，JSON 以 gzip 预压缩上传。
+- **其他**：板块边界开关、高清地表开关、自动旋转开关、重置视角、站点图标。
 
 ## 运行
 
@@ -22,7 +23,11 @@ npm install
 npm run dev      # 开发服务器，默认 http://localhost:5173
 npm run build    # 构建到 dist/
 npm run preview  # 预览构建结果
+npm run data     # 从 GVP 原始数据重新生成 public/data/*.json
+npm run posters  # 重新生成视频封面（需本地安装 Python 包 imageio-ffmpeg）
 ```
+
+贴图 WebP 由 `python scripts/convert-textures.py` 生成，视频封面由 `npm run posters` 生成；两者都只需在修改素材时本地执行，生成的产物随源码提交，CI 不依赖 Python。
 
 ## 线上部署（腾讯云 COS 静态网站）
 
@@ -92,9 +97,16 @@ git push -u origin main
 
 ### 5. 触发部署
 
-推送到 `main` 分支会自动执行 `.github/workflows/deploy-cos.yml`；也可以在仓库 Actions 页面点击「Run workflow」手动触发。工作流会依次执行 `npm ci` → `npm run build` → `npm run deploy:cos`，把 `dist/` 全部文件上传到存储桶根目录。
+推送到 `main` 分支会自动执行 `.github/workflows/deploy-cos.yml`；也可以在仓库 Actions 页面点击「Run workflow」手动触发。工作流会依次执行 `npm ci` → `npm run build` → `npm run deploy:cos`。
 
-也可以在本地手动上传（先构建）：
+上传脚本会先通过 `headObject` 比对远端对象的 SHA-256 元数据，只上传变化的文件；JSON 会以 gzip 预压缩上传，浏览器自动解压。历史对象没有 SHA-256 元数据时按大小判断，因此首次改造后的常规部署通常全部跳过。若只需要补传个别文件，在仓库 **Settings → Secrets and variables → Actions → Variables** 中新建：
+
+| Variable | 示例 | 说明 |
+| --- | --- | --- |
+| `COS_UPLOAD_ONLY` | `videos/yasur.webm,videos/tonga.webm` | 只强制上传列出的文件（相对 `dist/` 路径），用完后清空 |
+| `COS_FORCE_UPLOAD` | `1` | 忽略比对，强制上传全部文件 |
+
+也可以在本地设置同名环境变量后手动上传（先构建）：
 
 ```powershell
 $env:COS_SECRET_ID="..."
@@ -116,9 +128,27 @@ npm run deploy:cos
 - 点击火山后详情面板和视频可正常加载；
 - 访问 `https://<静态网站域名>/#v=332010` 会自动定位到基拉韦厄火山。
 
-### 7. 费用与后续
+### 7. 验证清单补充
 
-COS 按存储容量、请求次数和公网流量计费；本项目单个访客可能下载约 57 MB 资源，访问量增大后建议接入 CDN 并为图片/视频设置更长缓存。若以后要绑定自有域名，国内节点还需要完成 ICP 域名备案。
+- `data/details-core.json`、`data/details-summary.json` 返回 200，展开“地质摘要”时能加载英文原文；
+- `textures/earth_clouds_4k.webp`、`textures/earth_water_4k.webp`、`videos/posters/*.webp`、`favicon.svg` 返回 200；
+- 底部“高清地表”开关可用；不支持 8K 的设备会自动禁用并保持 4K；
+- 拼音搜索（如输入 `lasikaer` 或 `lskehs`）和国家/活动筛选可用；
+- 只播放本火山自有视频，没有视频的火山仍只展示实拍照片。
+
+### 8. 费用、CDN 与运维安全
+
+COS 按存储容量、请求次数和公网流量计费；当前首屏约 12 MB（JSON 已 gzip 预压缩），6 段视频约 44 MB 且按需加载。访问量增大后建议：
+
+1. 在腾讯云 CDN 控制台添加 COS 静态网站源站，启用 HTTPS 和 gzip/brotli 压缩；注意若 CDN 已压缩，不要再让源站重复压缩。
+2. 缓存规则：HTML 不缓存，JSON 短缓存，图片/视频长缓存；与上传脚本设置的 `Cache-Control` 保持一致。
+3. 若绑定自有域名并使用国内节点，需要完成 ICP 域名备案。
+
+安全清单：
+
+- 在 CAM 中复核子用户权限，只保留目标桶的上传、读取、列举权限，资源范围限定为 `volcano-1257122540` 及其对象；
+- 此前在对话中泄露过的旧密钥必须确认已吊销，如未吊销请立即在 CAM 中禁用并更新 GitHub Secrets；
+- 不要把任何 SecretId/SecretKey 写进代码、日志或提交记录。
 
 ## 目录结构
 
@@ -137,13 +167,16 @@ data/
   curated-zh.json  77 座著名火山的中文名称与简介
   names-zh/        其余火山的中文名称（按批次拆分的 JSON）
 public/
-  data/            前端使用的数据（由脚本生成）
-  textures/        地球贴图
-  videos/          视频文件与 manifest.json
+  data/            前端使用的数据（由脚本生成，含拆分后的详情）
+  textures/        地球贴图（含 WebP 云层与水体）
+  videos/          视频文件、封面与 manifest.json
+  favicon.svg      站点图标
 scripts/
   build-data.mjs   由原始数据生成 public/data/*.json（npm run data）
   fetch-videos.mjs 重新下载视频文件
-  deploy-cos.mjs   将 dist/ 上传到腾讯云 COS（npm run deploy:cos）
+  convert-textures.py 将云层/水体贴图转换为 WebP
+  generate-posters.mjs 用 ffmpeg 生成视频封面（npm run posters）
+  deploy-cos.mjs   增量上传 dist/ 到腾讯云 COS（npm run deploy:cos）
 .github/workflows/
   deploy-cos.yml   推送 main 或手动触发时自动构建并部署
 ```
@@ -153,7 +186,7 @@ scripts/
 - **火山数据**：史密森尼全球火山计划（GVP）全新世火山数据库，通过其 WFS 服务导出：
   `https://webservices.volcano.si.edu/geoserver/GVP-VOTW/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=GVP-VOTW:Smithsonian_VOTW_Holocene_Volcanoes&outputFormat=json`
   详情中的照片与地质摘要同样来自该数据集，照片版权归各自署名者所有。
-- **地球贴图**：NASA GIBS 的 Blue Marble 地形与海底地形影像（`BlueMarble_ShadedRelief_Bathymetry`，公有领域），经 WMS 导出为 8192×4096 与 4096×2048 两种分辨率，显卡不支持 8K 贴图时自动使用 4K。云层与水体掩膜来自 `turban/webgl-earth` 仓库的 4K 贴图，法线贴图来自 three.js 示例仓库。
+- **地球贴图**：NASA GIBS 的 Blue Marble 地形与海底地形影像（`BlueMarble_ShadedRelief_Bathymetry`，公有领域），经 WMS 导出为 8192×4096 与 4096×2048 两种分辨率；首屏先加载 4K，支持 8K 的设备可通过“高清地表”开关异步加载 8K，加载失败自动回退 4K。云层与水体掩膜来自 `turban/webgl-earth` 仓库的 4K 贴图并转换为 WebP，法线贴图来自 three.js 示例仓库。
 - **板块边界**：PB2002 板块边界数据（`fraxen/tectonicplates` 仓库，许可信息见该仓库）。
 - **中文名称**：`data/curated-zh.json` 为人工整理的 77 座著名火山；`data/names-zh/*.json` 覆盖其余全部火山，`scripts/build-data.mjs` 会校验是否 1209 座全部覆盖。
 - **中文简介**：著名火山使用人工撰写的简介；其余火山由 `scripts/build-data.mjs` 依据 GVP 字段（位置、类型、海拔、最近喷发、构造背景）拼装一句中文概述。GVP 的地质摘要为英文原文，界面中默认折叠，可展开查看。
