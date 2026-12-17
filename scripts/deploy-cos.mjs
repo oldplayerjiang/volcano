@@ -126,9 +126,13 @@ async function needsUpload(file) {
   if (!remote.exists) return true;
   if (remote.sha) return remote.sha !== sha256(file.absolute);
   if (Number.isFinite(remote.sizeMeta)) return remote.sizeMeta !== file.size;
-  // 兼容旧对象：JSON 已改为 gzip 上传，Content-Length 不等于源文件大小，因此只判断存在性。
-  if (file.relative.endsWith('.json')) return false;
-  return Number.isFinite(remote.contentLength) && remote.contentLength !== file.size;
+  // 兼容旧对象（无 sha/size 元数据）：JSON 以 gzip 上传，需对比压缩后大小；
+  // 其他文件对比源文件大小。无法判断时保守上传，避免内容变化被误跳过。
+  if (file.relative.endsWith('.json')) {
+    const gzSize = zlib.gzipSync(fs.readFileSync(file.absolute)).length;
+    return !Number.isFinite(remote.contentLength) || remote.contentLength !== gzSize;
+  }
+  return !Number.isFinite(remote.contentLength) || remote.contentLength !== file.size;
 }
 
 function uploadOne(file) {
