@@ -1,5 +1,6 @@
 /**
- * 用 ffmpeg 为 public/videos 中的视频生成 WebP 封面（仅本地运行，不进入 CI）。
+ * 用 ffmpeg 为 media/videos 中的视频生成 WebP 封面（仅本地运行，不进入 CI）。
+ * 视频源在 media/videos/（不进仓库与 dist），封面输出到 public/videos/posters/。
  * 依赖 Python 包 imageio-ffmpeg 提供 ffmpeg 可执行文件。
  *
  * 用法：npm run posters
@@ -10,9 +11,22 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const videosDir = path.join(root, 'public/videos');
-const outDir = path.join(videosDir, 'posters');
-const manifest = JSON.parse(fs.readFileSync(path.join(videosDir, 'manifest.json'), 'utf8'));
+const videosDir = path.join(root, 'media/videos');
+const posterDir = path.join(root, 'public/videos/posters');
+const manifestPath = path.join(root, 'public/videos/manifest.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+const localVideoName = (src) => {
+  const value = String(src || '');
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      return decodeURIComponent(new URL(value).pathname.split('/').pop() || '');
+    } catch {
+      return value.split('/').pop() || '';
+    }
+  }
+  return path.basename(value);
+};
 
 let ffmpeg;
 try {
@@ -26,20 +40,20 @@ try {
   process.exit(1);
 }
 
-fs.mkdirSync(outDir, { recursive: true });
+fs.mkdirSync(posterDir, { recursive: true });
 const times = [1, 3, 5, 10, 20, 40];
 
 for (const clip of manifest.clips) {
-  const file = path.join(videosDir, clip.src);
+  const file = path.join(videosDir, localVideoName(clip.src));
   if (!fs.existsSync(file)) {
-    console.warn(`跳过 ${clip.id}：视频文件不存在`);
+    console.warn(`跳过 ${clip.id}：视频文件不存在（media/videos/${localVideoName(clip.src)}）`);
     continue;
   }
-  const out = path.join(outDir, `${clip.id}.webp`);
+  const out = path.join(posterDir, `${clip.id}.webp`);
   let bestTime = 0;
   let bestSize = 0;
   for (const seconds of times) {
-    const candidate = path.join(outDir, `.${clip.id}-${seconds}.webp`);
+    const candidate = path.join(posterDir, `.${clip.id}-${seconds}.webp`);
     try {
       execFileSync(
         ffmpeg,

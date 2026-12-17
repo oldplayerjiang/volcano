@@ -1,5 +1,5 @@
 /**
- * 下载维基共享资源（Wikimedia Commons）上的火山喷发影像转码文件到 public/videos/。
+ * 下载维基共享资源（Wikimedia Commons）上的火山喷发影像转码文件到 media/videos/。
  * 逐个下载并限速，遇到 429 时按 Retry-After 退避。
  */
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = path.join(root, 'public/videos');
+const outDir = path.join(root, 'media/videos');
 fs.mkdirSync(outDir, { recursive: true });
 
 const base = 'https://upload.wikimedia.org/wikipedia/commons/transcoded';

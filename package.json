@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "data": "node scripts/build-data.mjs",
     "posters": "node scripts/generate-posters.mjs",
+    "fetch:videos": "node scripts/fetch-videos.mjs",
+    "upload:media": "node scripts/upload-media.mjs",
     "deploy:cos": "node scripts/deploy-cos.mjs"
   },
   "dependencies": {

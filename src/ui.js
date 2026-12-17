@@ -18,6 +18,24 @@ import { amapUrl } from './coords.js';
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
 
+// 媒体地址既可能是绝对 URL（外部托管），也可能是相对文件名（仓库内旧布局）
+const isAbsoluteUrl = (value) => /^https?:\/\//i.test(value || '');
+const resolveMediaUrl = (value, dir = 'videos/') =>
+  value ? (isAbsoluteUrl(value) ? value : `${BASE}${dir}${value}`) : null;
+// 加载失败时回退到旧的仓库内路径 /videos/<文件名>，保证迁移期平滑切换
+const legacyVideoUrl = (src) => {
+  if (!src) return null;
+  let name;
+  try {
+    name = new URL(src, location.href).pathname.split('/').pop() || '';
+  } catch {
+    name = String(src).split('/').pop() || '';
+  }
+  if (!name) return null;
+  try { name = decodeURIComponent(name); } catch { /* 保留原始文件名 */ }
+  return `${BASE}videos/${name}`;
+};
+
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -163,10 +181,19 @@ export class UI {
           if (fig) fig.outerHTML = '<div class="video-placeholder">照片加载失败，可前往 GVP 页面查看。</div>';
         }
         if (e.target.tagName === 'VIDEO') {
-          const card = e.target.closest('.video-card');
-          if (card) {
-            card.outerHTML = '<div class="video-placeholder">视频文件加载失败，请检查 public/videos/ 目录中的文件。</div>';
+          const video = e.target;
+          const current = video.getAttribute('src');
+          if (!video.dataset.fallbackDone) {
+            const legacy = legacyVideoUrl(current);
+            if (legacy && legacy !== current) {
+              video.dataset.fallbackDone = '1';
+              video.src = legacy;
+              video.load();
+              return;
+            }
           }
+          const card = video.closest('.video-card');
+          if (card) card.outerHTML = '<div class="video-placeholder">视频暂时无法加载，请稍后重试。</div>';
         }
       },
       true
@@ -186,9 +213,21 @@ export class UI {
       if (btn) this._playClip(this.clips.find((c) => c.id === btn.dataset.clip));
     });
     el.player.addEventListener('error', () => {
-      el.player.hidden = true;
+      const player = el.player;
+      const current = player.getAttribute('src');
+      if (!player.dataset.fallbackDone) {
+        const legacy = legacyVideoUrl(current);
+        if (legacy && legacy !== current) {
+          player.dataset.fallbackDone = '1';
+          player.src = legacy;
+          player.load();
+          player.play().catch(() => {});
+          return;
+        }
+      }
+      player.hidden = true;
       el.videoEmpty.hidden = false;
-      el.videoEmpty.textContent = '视频文件加载失败，请检查 public/videos/ 目录中的文件。';
+      el.videoEmpty.textContent = '视频暂时无法加载，请稍后重试。';
     });
 
     document.addEventListener('keydown', (e) => {
@@ -469,8 +508,8 @@ export class UI {
       const data = await res.json();
       this.clips = (data.clips || []).map((c) => ({
         ...c,
-        url: `${BASE}videos/${c.src}`,
-        posterUrl: c.poster ? `${BASE}videos/${c.poster}` : null
+        url: resolveMediaUrl(c.src, 'videos/'),
+        posterUrl: resolveMediaUrl(c.poster, 'videos/')
       }));
     } catch {
       this.clips = [];
@@ -521,7 +560,7 @@ export class UI {
       player.hidden = true;
       player.removeAttribute('src');
       videoEmpty.hidden = false;
-      videoEmpty.textContent = '暂无视频。可将视频文件放入 public/videos/ 目录，并在 manifest.json 中登记。';
+      videoEmpty.textContent = '暂无视频。可在 manifest.json 中登记公开可访问的视频地址。';
       videoTitle.textContent = '';
       videoDesc.textContent = '';
       videoCredit.textContent = '';
@@ -530,6 +569,7 @@ export class UI {
     videoEmpty.hidden = true;
     player.hidden = false;
     if (player.getAttribute('src') !== clip.url) {
+      delete player.dataset.fallbackDone;
       player.src = clip.url;
       player.load();
     }

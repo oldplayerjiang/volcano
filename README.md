@@ -10,8 +10,8 @@
 - **详情面板**：实拍照片、中文简介、海拔、最近喷发、火山类型、经纬度、构造背景、岩石类型等信息，并提供高德地图、OpenStreetMap、Google 地图与 GVP 原始页面链接。
 - **全中文**：1209 座火山全部有中文名称，火山区、火山亚区、国家/地区、火山类型、岩石类型等字段均为中文。
 - **搜索与筛选**：按中文名、拼音/首字母、英文名或国家/地区搜索，可按国家和活动时段筛选，提供“著名火山 / 近期喷发 / 全部”三个标签页。
-- **影像**：详情面板只播放**该火山自己的实拍视频**（带封面海报）；没有视频的火山只展示实拍照片，不会播放其他火山的视频。右上角“火山影像”可浏览全部片段。
-- **性能**：云层与水体贴图使用 WebP，地表默认加载 4K、支持切换 8K 高清并在失败时回退；详情英文地质摘要按需加载，JSON 以 gzip 预压缩上传。
+- **影像**：详情面板只播放**该火山自己的实拍视频**（带封面海报）；没有视频的火山只展示实拍照片，不会播放其他火山的视频。右上角“火山影像”可浏览全部片段。视频文件不进入构建产物，统一托管在 COS 同桶的 `media/videos/` 前缀下；清单 `src` 使用绝对 URL，加载失败时会自动回退旧路径。
+- **性能**：云层与水体贴图使用 WebP，地表默认加载 4K、支持切换 8K 高清并在失败时回退；详情英文地质摘要按需加载，JSON 以 gzip 预压缩上传。大视频从 `dist/` 和 Git 中移出后，构建产物从约 65 MB 降到约 19 MB（主要为贴图），网页部署更快。
 - **其他**：板块边界开关、高清地表开关、自动旋转开关、重置视角、站点图标。
 
 ## 运行
@@ -23,15 +23,17 @@ npm install
 npm run dev      # 开发服务器，默认 http://localhost:5173
 npm run build    # 构建到 dist/
 npm run preview  # 预览构建结果
-npm run data     # 从 GVP 原始数据重新生成 public/data/*.json
-npm run posters  # 重新生成视频封面（需本地安装 Python 包 imageio-ffmpeg）
+npm run data         # 从 GVP 原始数据重新生成 public/data/*.json
+npm run posters      # 重新生成视频封面（需本地安装 Python 包 imageio-ffmpeg）
+npm run fetch:videos # 从维基共享资源重新下载视频到 media/videos/（本地）
+npm run upload:media # 把 media/videos/*.webm 上传到 COS 同桶 media/videos/（本地）
 ```
 
-贴图 WebP 由 `python scripts/convert-textures.py` 生成，视频封面由 `npm run posters` 生成；两者都只需在修改素材时本地执行，生成的产物随源码提交，CI 不依赖 Python。
+贴图 WebP 由 `python scripts/convert-textures.py` 生成，视频封面由 `npm run posters` 生成；两者都只需在修改素材时本地执行，生成的产物随源码提交，CI 不依赖 Python。视频大文件放在被 Git 忽略的 `media/videos/`，不进入仓库和 `dist/`，需通过 `npm run upload:media` 单独上传。
 
 ## 线上部署（腾讯云 COS 静态网站）
 
-项目是纯静态站点，不需要服务器或后端。构建产物约 57 MB（含 8K/4K 贴图、6 段视频、JSON 数据），首次部署和后续更新按下面的步骤操作。
+项目是纯静态站点，不需要服务器或后端。视频大文件不进入构建产物，构建产物约 19 MB（含 8K/4K 贴图、JSON 数据、封面与清单）。首次部署和后续更新分两部分：网页产品用下面第 5 步部署，6 段视频用第 5.1 步在本地一次性上传。
 
 ### 1. 创建 COS 存储桶
 
@@ -81,7 +83,7 @@ git branch -M main
 git push -u origin main
 ```
 
-`node_modules/` 和 `dist/` 已加入 `.gitignore`，无需上传；CI 会重新安装依赖并构建。
+`node_modules/`、`dist/` 和 `media/videos/*.webm` 已加入 `.gitignore`，无需上传；CI 会重新安装依赖并构建，也不会包含被忽略的大视频。
 
 ### 4. 配置 GitHub Secrets
 
@@ -103,7 +105,7 @@ git push -u origin main
 
 | Variable | 示例 | 说明 |
 | --- | --- | --- |
-| `COS_UPLOAD_ONLY` | `videos/yasur.webm,videos/tonga.webm` | 只强制上传列出的文件（相对 `dist/` 路径），用完后清空 |
+| `COS_UPLOAD_ONLY` | `data/volcanoes.json` | 只强制上传列出的文件（相对 `dist/` 路径），用完后清空；视频已不在 `dist/`，不能用它补传 |
 | `COS_FORCE_UPLOAD` | `1` | 忽略比对，强制上传全部文件 |
 
 也可以在本地设置同名环境变量后手动上传（先构建）：
@@ -117,15 +119,29 @@ npm run build
 npm run deploy:cos
 ```
 
-上传脚本会为 `.webm` 设置 `video/webm`、为 `.json` 设置 `application/json`，所有对象设置 `Content-Disposition: inline`（避免浏览器把 HTML 当成附件下载），并按文件类型设置缓存时间（HTML 不缓存、JSON 5 分钟、带 hash 的构建资源长期缓存）。超过 512 KB 的文件会按 512 KB 分片串行上传，分片失败重试 10 次、单文件最多重试 8 次，适合 GitHub Actions 到 COS 网络较慢的环境；失败时返回非零退出码，且不会删除存储桶中的旧文件。环境变量值会自动去掉首尾空白。
+部署脚本会为 `.json` 设置 `application/json`，所有对象设置 `Content-Disposition: inline`（避免浏览器把 HTML 当成附件下载），并按文件类型设置缓存时间（HTML 不缓存、JSON 5 分钟、带 hash 的构建资源长期缓存）。超过 512 KB 的文件会按 512 KB 分片串行上传，分片失败重试 10 次、单文件最多重试 8 次，适合 GitHub Actions 到 COS 网络较慢的环境；失败时返回非零退出码，且不会删除存储桶中的旧文件。环境变量值会自动去掉首尾空白。由于视频已移出 `dist/`，网页部署不再传输这 6 段视频。
+
+### 5.1 一次性上传媒体视频（本地手动执行）
+
+6 段视频保存在本地 `media/videos/`（被 Git 忽略，不进仓库、不进 CI），需单独上传到同桶的 `media/videos/` 前缀。密钥只在本地命令行临时设置，不写入任何文件：
+
+```powershell
+$env:COS_SECRET_ID="..."
+$env:COS_SECRET_KEY="..."
+$env:COS_BUCKET="volcano-1257122540"
+$env:COS_REGION="ap-nanjing"
+npm run upload:media
+```
+
+上传脚本 `scripts/upload-media.mjs` 只遍历 `media/videos/*.webm`，通过 `headObject` 比对 SHA-256 做增量上传；设置 `ContentType: video/webm`、`ContentDisposition: inline`、`Cache-Control: public, max-age=31536000, immutable`，超过 512 KB 按 512 KB 分片串行上传并有限重试，全程不打印密钥、不做删除。可用 `COS_MEDIA_PREFIX` 覆盖默认前缀 `media/videos`，用 `COS_FORCE_UPLOAD=1` 强制重传。上传后用静态网站域名验证 `media/videos/kilauea.webm` 等 6 个地址返回 200 且响应头为 `video/webm`，再提交推送代码。旧的 `/videos/*.webm` 对象不自动删除，UI 已内置旧路径回退，确认迁移稳定后可手动清理。
 
 ### 6. 验证线上站点
 
 打开第 1 步记录的静态网站域名，确认：
 
 - 地球与火山标记正常显示，无浏览器控制台报错；
-- Network 中 `assets/*.js`、`assets/*.css`、`data/volcanoes.json`、`data/details.json`、`data/plates.json`、`videos/manifest.json`、贴图和 `.webm` 均返回 200；
-- 点击火山后详情面板和视频可正常加载；
+- Network 中 `assets/*.js`、`assets/*.css`、`data/volcanoes.json`、`data/details.json`、`data/plates.json`、`videos/manifest.json`、贴图和封面 `.webp` 均返回 200；6 段视频请求指向静态网站域名下的 `media/videos/*.webm` 绝对地址并返回 200；
+- 点击火山后详情面板和视频可正常加载；若绝对地址暂时不可用，会自动回退到旧的 `/videos/*.webm` 路径。
 - 访问 `https://<静态网站域名>/#v=332010` 会自动定位到基拉韦厄火山。
 
 ### 7. 验证清单补充
@@ -138,10 +154,10 @@ npm run deploy:cos
 
 ### 8. 费用、CDN 与运维安全
 
-COS 按存储容量、请求次数和公网流量计费；当前首屏约 12 MB（JSON 已 gzip 预压缩），6 段视频约 44 MB 且按需加载。访问量增大后建议：
+COS 按存储容量、请求次数和公网流量计费；当前首屏约 12 MB（JSON 已 gzip 预压缩），6 段视频约 46 MB 存放在同桶 `media/videos/` 前缀并按需加载，不计入网页构建产物。访问量增大后建议：
 
 1. 在腾讯云 CDN 控制台添加 COS 静态网站源站，启用 HTTPS 和 gzip/brotli 压缩；注意若 CDN 已压缩，不要再让源站重复压缩。
-2. 缓存规则：HTML 不缓存，JSON 短缓存，图片/视频长缓存；与上传脚本设置的 `Cache-Control` 保持一致。
+2. 缓存规则：HTML 不缓存，JSON 短缓存，图片/视频长缓存；与上传脚本设置的 `Cache-Control` 保持一致。`media/videos/` 的视频设置为长期不可变缓存（`max-age=31536000, immutable`），清单 `videos/manifest.json` 保持短缓存便于替换地址。
 3. 若绑定自有域名并使用国内节点，需要完成 ICP 域名备案。
 
 安全清单：
@@ -169,13 +185,16 @@ data/
 public/
   data/            前端使用的数据（由脚本生成，含拆分后的详情）
   textures/        地球贴图（含 WebP 云层与水体）
-  videos/          视频文件、封面与 manifest.json
+  videos/          仅封面与清单：manifest.json（src 为绝对 URL）、posters/*.webp
   favicon.svg      站点图标
+media/
+  videos/          本地大视频源文件 *.webm（Git 忽略，不进 dist；保留 .gitkeep）
 scripts/
   build-data.mjs   由原始数据生成 public/data/*.json（npm run data）
-  fetch-videos.mjs 重新下载视频文件
+  fetch-videos.mjs 重新下载视频到 media/videos/（npm run fetch:videos）
   convert-textures.py 将云层/水体贴图转换为 WebP
-  generate-posters.mjs 用 ffmpeg 生成视频封面（npm run posters）
+  generate-posters.mjs 从 media/videos/ 读取视频生成封面（npm run posters）
+  upload-media.mjs 增量上传 media/videos/*.webm 到 COS media/videos/（npm run upload:media）
   deploy-cos.mjs   增量上传 dist/ 到腾讯云 COS（npm run deploy:cos）
 .github/workflows/
   deploy-cos.yml   推送 main 或手动触发时自动构建并部署
@@ -209,12 +228,14 @@ scripts/
 
 ## 添加或替换视频
 
-1. 把视频文件放入 `public/videos/`。
-2. 在 `public/videos/manifest.json` 的 `clips` 中登记：
-   - `src`：文件名；
+1. 把视频文件放入本地 `media/videos/`（可用 `npm run fetch:videos` 重新下载）。
+2. 本地设置 COS 环境变量后执行 `npm run upload:media`，把视频上传到同桶 `media/videos/` 前缀。
+3. 在 `public/videos/manifest.json` 的 `clips` 中登记：
+   - `src`：静态网站域名下的绝对 HTTPS URL，即 `https://volcano-1257122540.cos-website.ap-nanjing.myqcloud.com/media/videos/<文件名>`；相对文件名仍可兼容，但新视频一律用绝对地址；
+   - `poster`：`posters/<id>.webp` 相对路径，可用 `npm run posters` 重新生成封面；
    - `title`、`desc`：标题与说明；
    - `volcanoIds`：该影像对应的火山编号（可多座），只有登记了编号的火山才会在详情面板中播放这段视频；
    - `credit`、`license`、`licenseUrl`、`source`：作者、许可与来源页面。
-3. 重新执行 `npm run build`。
+4. 重新执行 `npm run build` 部署网页；视频已上传则无需再传 `dist/`。
 
 火山编号即 GVP 的 `Volcano_Number`，可在 `public/data/volcanoes.json` 中按名称查找。
