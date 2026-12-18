@@ -1,6 +1,7 @@
 import {
   ACTIVITY_CLASSES,
   activityClass,
+  elevationBand,
   formatCoords,
   formatElevation,
   formatYear,
@@ -11,10 +12,12 @@ import {
   tRock,
   tSubregion,
   tType,
+  tVei,
   translateTectonic
 } from './i18n.js';
 import { amapUrl } from './coords.js';
 import { platformLinks, satelliteLinks, curatedLinks } from './links.js';
+import { TIMELINE_EVENTS, getVolcanoStory } from './stories.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -52,8 +55,32 @@ export class UI {
    * @param {() => Promise<object>} [options.loadSummaries]
    * @param {(v: object) => void} [options.onTerrain]
    * @param {() => void} [options.onTerrainClose]
+   * @param {() => void} [options.onTourToggle]
+   * @param {() => void} [options.onTourPrev]
+   * @param {() => void} [options.onTourNext]
+   * @param {(index: number) => void} [options.onTourStep]
+   * @param {() => void} [options.onTourClose]
+   * @param {(event: object) => void} [options.onTimelineEvent]
+   * @param {(predicate: (v: object) => boolean) => void} [options.onFilterChange]
    */
-  constructor({ list, detailsPromise, onSelect, onClose, onLocate, onLayoutChange, loadSummaries, onTerrain, onTerrainClose }) {
+  constructor({
+    list,
+    detailsPromise,
+    onSelect,
+    onClose,
+    onLocate,
+    onLayoutChange,
+    loadSummaries,
+    onTerrain,
+    onTerrainClose,
+    onTourToggle,
+    onTourPrev,
+    onTourNext,
+    onTourStep,
+    onTourClose,
+    onTimelineEvent,
+    onFilterChange
+  }) {
     this.list = list;
     this.onSelect = onSelect;
     this.onClose = onClose;
@@ -61,14 +88,26 @@ export class UI {
     this.onLayoutChange = onLayoutChange;
     this.onTerrain = onTerrain || null;
     this.onTerrainClose = onTerrainClose || null;
+    this.onTourToggle = onTourToggle || null;
+    this.onTourPrev = onTourPrev || null;
+    this.onTourNext = onTourNext || null;
+    this.onTourStep = onTourStep || null;
+    this.onTourClose = onTourClose || null;
+    this.onTimelineEvent = onTimelineEvent || null;
+    this.onFilterChange = onFilterChange || null;
     this.loadSummaries = loadSummaries || null;
     this.detailsPromise = detailsPromise || Promise.resolve({});
     this.details = null;
     this.summaries = null;
 
     this.tab = 'featured';
+    this.detailView = 'overview';
     this.query = '';
-    this.filters = { country: '', activity: '' };
+    this.filters = { country: '', activity: '', region: '', elevation: '' };
+    this.compareIds = [
+      this.list.find((v) => v.id === '211020')?.id || this.list[0]?.id,
+      this.list.find((v) => v.id === '273083')?.id || this.list[1]?.id
+    ].filter(Boolean);
     this.filtered = [];
     this.rendered = 0;
     this.selectedId = null;
@@ -91,6 +130,8 @@ export class UI {
       tabs: [...document.querySelectorAll('.tab')],
       country: document.getElementById('filter-country'),
       activity: document.getElementById('filter-activity'),
+      region: document.getElementById('filter-region'),
+      elevation: document.getElementById('filter-elevation'),
       filterReset: document.getElementById('filter-reset'),
       list: document.getElementById('list'),
       legend: document.getElementById('legend'),
@@ -107,7 +148,19 @@ export class UI {
       videoTabs: document.getElementById('video-tabs'),
       videoTitle: document.getElementById('video-title'),
       videoDesc: document.getElementById('video-desc'),
-      videoCredit: document.getElementById('video-credit')
+      videoCredit: document.getElementById('video-credit'),
+      btnTour: document.getElementById('btn-tour'),
+      tourCard: document.getElementById('tour-card'),
+      tourKicker: document.getElementById('tour-kicker'),
+      tourYear: document.getElementById('tour-year'),
+      tourTitle: document.getElementById('tour-title'),
+      tourSubtitle: document.getElementById('tour-subtitle'),
+      tourNarrative: document.getElementById('tour-narrative'),
+      tourEvents: document.getElementById('tour-events'),
+      tourDots: document.getElementById('tour-dots'),
+      tourPrev: document.getElementById('tour-prev'),
+      tourNext: document.getElementById('tour-next'),
+      timelineEvents: document.getElementById('timeline-events')
     };
 
     const countries = [...new Set(this.list.map((v) => v.c).filter(Boolean))]
@@ -117,8 +170,18 @@ export class UI {
       '<option value="">全部国家</option>' +
       countries.map(([c, zh]) => `<option value="${esc(c)}">${esc(zh)}</option>`).join('');
 
+    const regions = [...new Set(this.list.map((v) => v.r).filter(Boolean))]
+      .map((r) => [r, tRegion(r)])
+      .sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'));
+    if (this.el.region) {
+      this.el.region.innerHTML =
+        '<option value="">全部地区</option>' +
+        regions.map(([r, zh]) => `<option value="${esc(r)}">${esc(zh)}</option>`).join('');
+    }
+
     this._bind();
     this._renderLegend();
+    this._renderTimelineEvents();
     this.renderList();
     this._loadVideos();
   }
@@ -149,12 +212,22 @@ export class UI {
       this.filters.activity = el.activity.value;
       this.renderList();
     });
+    el.region?.addEventListener('change', () => {
+      this.filters.region = el.region.value;
+      this.renderList();
+    });
+    el.elevation?.addEventListener('change', () => {
+      this.filters.elevation = el.elevation.value;
+      this.renderList();
+    });
     el.filterReset.addEventListener('click', () => {
       this.query = '';
       el.search.value = '';
-      this.filters = { country: '', activity: '' };
+      this.filters = { country: '', activity: '', region: '', elevation: '' };
       el.country.value = '';
       el.activity.value = '';
+      if (el.region) el.region.value = '';
+      if (el.elevation) el.elevation.value = '';
       this.tab = 'featured';
       for (const t of el.tabs) t.classList.toggle('is-active', t.dataset.tab === 'featured');
       this.renderList();
@@ -172,6 +245,11 @@ export class UI {
     });
 
     el.detail.addEventListener('click', (e) => {
+      const viewTab = e.target.closest('[data-detail-tab]');
+      if (viewTab) {
+        this.setDetailView(viewTab.dataset.detailTab);
+        return;
+      }
       if (e.target.closest('[data-action="close"]')) {
         this.onClose();
         return;
@@ -224,8 +302,26 @@ export class UI {
     document.getElementById('video-close').addEventListener('click', () => this.closeVideoModal());
     document.getElementById('btn-insights').addEventListener('click', () => this.openDataModal());
     document.getElementById('data-close').addEventListener('click', () => { el.dataModal.hidden = true; });
+
+    el.btnTour?.addEventListener('click', () => this.onTourToggle?.());
+    el.tourPrev?.addEventListener('click', () => this.onTourPrev?.());
+    el.tourNext?.addEventListener('click', () => this.onTourNext?.());
+    el.tourCard?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-tour-close]')) {
+        this.onTourClose?.();
+        return;
+      }
+      const dot = e.target.closest('[data-tour-step]');
+      if (dot) this.onTourStep?.(Number(dot.dataset.tourStep));
+    });
     el.dataModal.addEventListener('click', (e) => {
       if (e.target === el.dataModal) el.dataModal.hidden = true;
+    });
+    el.dataBody.addEventListener('change', (e) => {
+      const side = e.target.dataset.compare;
+      if (side !== 'a' && side !== 'b') return;
+      this.compareIds[side === 'a' ? 0 : 1] = e.target.value;
+      this._renderCompare();
     });
     el.modal.addEventListener('click', (e) => {
       if (e.target === el.modal) this.closeVideoModal();
@@ -256,6 +352,7 @@ export class UI {
       if (e.key === 'Escape') {
         const terrainModal = document.getElementById('terrain-modal');
         if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
+        else if (el.tourCard && !el.tourCard.hidden) this.onTourClose?.();
         else if (!el.dataModal.hidden) el.dataModal.hidden = true;
         else if (!el.modal.hidden) this.closeVideoModal();
         else if (this.detailOpen) this.onClose();
@@ -284,6 +381,33 @@ export class UI {
     this.el.legend.innerHTML = ACTIVITY_CLASSES.map(
       (c) => `<div class="legend-item"><span class="dot" style="background:${c.color};color:${c.color}"></span>${c.label}</div>`
     ).join('');
+  }
+
+  /** 在时间轴刻度层叠加著名喷发事件节点 */
+  _renderTimelineEvents() {
+    const host = this.el.timelineEvents;
+    const range = document.getElementById('timeline-range');
+    if (!host || !range) return;
+    const min = Number(range.min);
+    const max = Number(range.max);
+    host.innerHTML = TIMELINE_EVENTS.map((event, index) => {
+      const left = ((event.year - min) / Math.max(1, max - min)) * 100;
+      return `
+        <button
+          class="timeline-event"
+          type="button"
+          style="left:${Math.max(0, Math.min(100, left))}%"
+          data-timeline-event="${index}"
+          title="${esc(event.yearLabel)} · ${esc(event.label)}"
+          aria-label="${esc(event.yearLabel)} ${esc(event.label)}"
+        ><span></span></button>`;
+    }).join('');
+    host.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-timeline-event]');
+      if (!btn) return;
+      const event = TIMELINE_EVENTS[Number(btn.dataset.timelineEvent)];
+      if (event) this.onTimelineEvent?.(event);
+    });
   }
 
   /** 设置统计文字，数字带滚动入场动画 */
@@ -320,22 +444,54 @@ export class UI {
     this.el.rotate.setAttribute('aria-pressed', String(on));
   }
 
+  /** 切换详情面板的概览 / 故事视图 */
+  setDetailView(view) {
+    const target = view === 'story' ? 'story' : 'overview';
+    this.detailView = target;
+    for (const tab of this.el.detail.querySelectorAll('[data-detail-tab]')) {
+      const active = tab.dataset.detailTab === target;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    }
+    for (const pane of this.el.detail.querySelectorAll('[data-detail-view]')) {
+      pane.hidden = pane.dataset.detailView !== target;
+    }
+    this.onLayoutChange?.();
+  }
+
+  setTourButtonActive(active) {
+    if (!this.el.btnTour) return;
+    this.el.btnTour.classList.toggle('is-on', Boolean(active));
+    this.el.btnTour.setAttribute('aria-pressed', String(Boolean(active)));
+  }
+
   /* ---------- 列表 ---------- */
 
-  renderList() {
+  /** 生成当前列表筛选谓词，同时供图层过滤复用 */
+  _filterPredicate() {
     const q = this.query.trim().toLowerCase();
-    // 搜索优先于标签页（保持原有语义），筛选条件与两者叠加
-    let items = this.list;
-    if (q) {
-      items = items.filter((v) => v._s.includes(q));
-    } else if (this.tab === 'featured') {
-      items = items.filter((v) => v.ft);
-    } else if (this.tab === 'recent') {
-      items = items.filter((v) => v.y !== null && v.y >= 2000);
-    }
-    if (this.filters.country) items = items.filter((v) => v.c === this.filters.country);
-    if (this.filters.activity) items = items.filter((v) => activityClass(v.y).key === this.filters.activity);
-    this.filtered = items;
+    const { country, activity, region, elevation } = this.filters;
+    return (v) => {
+      // 搜索优先于标签页（保持原有语义），筛选条件与两者叠加
+      if (q) {
+        if (!v._s.includes(q)) return false;
+      } else if (this.tab === 'featured' && !v.ft) {
+        return false;
+      } else if (this.tab === 'recent' && !(v.y !== null && v.y >= 2000)) {
+        return false;
+      }
+      if (country && v.c !== country) return false;
+      if (activity && activityClass(v.y).key !== activity) return false;
+      if (region && v.r !== region) return false;
+      if (elevation && elevationBand(v.el)?.key !== elevation) return false;
+      return true;
+    };
+  }
+
+  renderList() {
+    const predicate = this._filterPredicate();
+    this.filtered = this.list.filter(predicate);
+    this.onFilterChange?.(predicate);
     this.rendered = 0;
     this.el.list.innerHTML = '';
     this.el.list.scrollTop = 0;
@@ -397,6 +553,7 @@ export class UI {
 
     if (!v) {
       this.detailOpen = false;
+      document.body.classList.remove('detail-open');
       this.el.detail.classList.remove('is-open');
       this.el.detail.setAttribute('aria-hidden', 'true');
       this.el.label.hidden = true;
@@ -405,6 +562,8 @@ export class UI {
 
     const token = ++this.renderToken;
     this.detailOpen = true;
+    document.body.classList.add('detail-open');
+    this.detailView = 'overview';
     this.el.detail.innerHTML = this._detailHtml(v);
     this.el.detail.classList.add('is-open');
     this.el.detail.setAttribute('aria-hidden', 'false');
@@ -452,28 +611,37 @@ export class UI {
         <button class="icon-btn" type="button" data-action="close" aria-label="关闭详情">×</button>
       </header>
       <div class="detail-body">
-        <div data-slot="photo"></div>
-        <div class="actions">
-          <button class="btn btn-primary" type="button" data-action="locate">定位到此处</button>
-          <button class="btn btn-terrain" type="button" data-action="terrain">看 3D 地形</button>
-          <button class="btn btn-ghost" type="button" data-action="copy-link">复制链接</button>
-          <a class="btn btn-ghost" href="${amap}" target="_blank" rel="noopener noreferrer">高德地图</a>
-          <a class="btn btn-ghost" href="${osm}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
-          <a class="btn btn-ghost" href="${gmaps}" target="_blank" rel="noopener noreferrer">Google 地图</a>
-          <a class="btn btn-ghost" href="${gvp}" target="_blank" rel="noopener noreferrer">GVP 页面</a>
+        <div class="detail-tabs" role="tablist" aria-label="详情视图">
+          <button class="detail-tab is-active" type="button" data-detail-tab="overview" role="tab" aria-selected="true">概览</button>
+          <button class="detail-tab" type="button" data-detail-tab="story" role="tab" aria-selected="false">火山故事</button>
         </div>
-        ${this._chinaLinksHtml(v)}
-        <dl class="facts">
-          ${facts
-            .map(([k, val, wide]) => `<div${wide ? ' class="wide"' : ''}><dt>${k}</dt><dd>${esc(val)}</dd></div>`)
-            .join('')}
-        </dl>
-        <div data-slot="intro"></div>
-        <div data-slot="media"></div>
-        <div data-slot="summary"></div>
-        <p class="note">
-          数据来源：史密森尼全球火山计划（GVP）全新世火山数据库。标记颜色表示最近一次喷发的时间：<span style="color:${cls.color}">${cls.label}</span>。
-        </p>
+        <div class="detail-view" data-detail-view="overview">
+          <div data-slot="photo"></div>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" data-action="locate">定位到此处</button>
+            <button class="btn btn-terrain" type="button" data-action="terrain">看 3D 地形</button>
+            <button class="btn btn-ghost" type="button" data-action="copy-link">复制链接</button>
+            <a class="btn btn-ghost" href="${amap}" target="_blank" rel="noopener noreferrer">高德地图</a>
+            <a class="btn btn-ghost" href="${osm}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+            <a class="btn btn-ghost" href="${gmaps}" target="_blank" rel="noopener noreferrer">Google 地图</a>
+            <a class="btn btn-ghost" href="${gvp}" target="_blank" rel="noopener noreferrer">GVP 页面</a>
+          </div>
+          ${this._chinaLinksHtml(v)}
+          <dl class="facts">
+            ${facts
+              .map(([k, val, wide]) => `<div${wide ? ' class="wide"' : ''}><dt>${k}</dt><dd>${esc(val)}</dd></div>`)
+              .join('')}
+          </dl>
+          <div data-slot="intro"></div>
+          <div data-slot="media"></div>
+          <div data-slot="summary"></div>
+          <p class="note">
+            数据来源：史密森尼全球火山计划（GVP）全新世火山数据库。标记颜色表示最近一次喷发的时间：<span style="color:${cls.color}">${cls.label}</span>。
+          </p>
+        </div>
+        <div class="detail-view" data-detail-view="story" hidden>
+          <div data-slot="story"></div>
+        </div>
       </div>`;
   }
 
@@ -484,6 +652,13 @@ export class UI {
       el.dataBody.innerHTML = this._buildDataCharts();
       el.dataBody.dataset.ready = '1';
     }
+    this._renderCompare();
+    this.detailsPromise
+      .then((details) => {
+        this.details = details;
+        if (!el.dataModal.hidden) this._renderCompare();
+      })
+      .catch(() => {});
     el.dataModal.hidden = false;
     document.getElementById('data-close').focus();
   }
@@ -544,6 +719,31 @@ export class UI {
     };
     const regionMax = Math.max(1, ...regionEntries.map((e) => e[1]));
 
+    // 4) 活动强度分布：沿用现有最近喷发年份分级，不臆造 VEI
+    const activityEntries = ACTIVITY_CLASSES.map((c) => ({
+      ...c,
+      n: list.filter((v) => activityClass(v.y).key === c.key).length
+    }));
+    const activityMax = Math.max(1, ...activityEntries.map((e) => e.n));
+
+    // 5) 著名喷发事件：只对公开史实明确的事件展示 VEI
+    const eventEntries = TIMELINE_EVENTS.map((event) => {
+      const story = getVolcanoStory(event.volcanoId);
+      const matched = story?.events?.find((item) => item.year === event.year);
+      const volcano = list.find((v) => v.id === event.volcanoId);
+      return {
+        ...event,
+        volcanoName: volcano ? (volcano.zh || volcano.n) : event.volcanoId,
+        vei: matched?.vei ?? null
+      };
+    }).sort((a, b) => a.year - b.year);
+
+    const compareOptions = (selected) => list
+      .slice()
+      .sort((a, b) => Number(Boolean(b.ft)) - Number(Boolean(a.ft)) || (b.y ?? -99999) - (a.y ?? -99999))
+      .map((v) => `<option value="${esc(v.id)}"${v.id === selected ? ' selected' : ''}>${esc(v.zh || v.n)}</option>`)
+      .join('');
+
     return `
       <div class="data-grid">
         <section class="data-card data-card-wide">
@@ -580,7 +780,79 @@ export class UI {
               </div>`).join('')}
           </div>
         </section>
+        <section class="data-card">
+          <h3>活动强度分布 <small>按最近一次喷发年份</small></h3>
+          <div class="region-chart">
+            ${activityEntries.map((c) => `
+              <div class="region-row">
+                <span class="region-name">${esc(c.label)}</span>
+                <div class="region-track"><div class="region-fill" style="width:${(c.n / activityMax) * 100}%;background:${c.color}"></div></div>
+                <b>${c.n}</b>
+              </div>`).join('')}
+          </div>
+        </section>
+        <section class="data-card data-card-wide">
+          <h3>著名喷发事件 <small>仅标注公开史实明确的事件</small></h3>
+          <div class="event-scale-list">
+            ${eventEntries.map((e) => `
+              <div class="event-scale-row">
+                <span class="event-scale-year">${esc(e.yearLabel || formatYear(e.year))}</span>
+                <div class="event-scale-main">
+                  <b>${esc(e.volcanoName)}</b>
+                  <span>${esc(e.label)}</span>
+                </div>
+                ${e.vei ? `<em>${esc(tVei(e.vei))}</em>` : '<em class="is-muted">未分级</em>'}
+              </div>`).join('')}
+          </div>
+          <p class="note">未列出 VEI 的事件表示现有资料未给出明确等级，不代表规模较小。</p>
+        </section>
+        <section class="data-card data-card-wide">
+          <h3>火山对比 <small>复用现有详情数据，无额外请求</small></h3>
+          <div class="compare-controls">
+            <label>火山 A <select data-compare="a">${compareOptions(this.compareIds[0])}</select></label>
+            <span class="compare-vs">VS</span>
+            <label>火山 B <select data-compare="b">${compareOptions(this.compareIds[1])}</select></label>
+          </div>
+          <div data-slot="compare-result"></div>
+        </section>
       </div>`;
+  }
+
+  _renderCompare() {
+    const host = this.el.dataBody.querySelector('[data-slot="compare-result"]');
+    if (!host) return;
+    const pair = this.compareIds.map((id) => this.list.find((v) => v.id === id)).filter(Boolean);
+    if (pair.length < 2) {
+      host.innerHTML = '<div class="video-placeholder">暂无可对比的火山。</div>';
+      return;
+    }
+    const card = (v) => {
+      const d = this.details?.[v.id];
+      const cls = activityClass(v.y);
+      const rows = [
+        ['国家 / 地区', `${tCountry(v.c)} · ${tRegion(v.r)}`],
+        ['火山类型', tType(v.t)],
+        ['海拔', formatElevation(v.el)],
+        ['最近喷发', formatYear(v.y)],
+        ['活动强度', cls.label],
+        ['构造背景', translateTectonic(v.ts) || '暂无数据'],
+        ['活动证据', tEvidence(v.ev)]
+      ];
+      return `
+        <article class="compare-card">
+          ${d?.p ? `<img src="${esc(d.p)}" alt="${esc(v.zh || v.n)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />` : ''}
+          <h4>${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}</h4>
+          <dl>
+            ${rows.map(([k, val]) => `<div><dt>${k}</dt><dd>${esc(val || '暂无数据')}</dd></div>`).join('')}
+            <div><dt>可解析喷发次数</dt><dd>${
+              d?.eruptionCount != null
+                ? esc(`${d.eruptionCountQualified ? '约 ' : ''}${d.eruptionCount} 次（GVP 摘要）`)
+                : '暂无数据'
+            }</dd></div>
+          </dl>
+        </article>`;
+    };
+    host.innerHTML = `<div class="compare-grid">${pair.map(card).join('')}</div>`;
   }
 
   /** 复制当前火山深链到剪贴板，带降级方案与按钮反馈 */
@@ -667,6 +939,9 @@ export class UI {
         </section>`;
     }
 
+    const storySlot = body.querySelector('[data-slot="story"]');
+    if (storySlot) storySlot.innerHTML = this._storyHtml(v, d);
+
     if (d?.s || d?.hs) {
       body.querySelector('[data-slot="summary"]').innerHTML = `
         <section class="block">
@@ -683,6 +958,43 @@ export class UI {
     }
 
     this._refreshMedia();
+  }
+
+  /** 火山故事：以现有中文简介、标签与精选史实生成事件卡片 */
+  _storyHtml(v, d) {
+    const story = getVolcanoStory(v.id);
+    const intro = d?.d || d?.o || story?.narrative || '';
+    const tags = [...new Set([...(d?.tg || []), ...(story?.tags || [])])];
+    const events = [...(story?.events || [])].sort((a, b) => b.year - a.year);
+    const cards = events.length
+      ? events.map((event) => `
+          <article class="story-event">
+            <div class="story-year">${esc(formatYear(event.year))}</div>
+            <div class="story-event-body">
+              <h4>${esc(event.label)}</h4>
+              ${event.vei ? `<span class="story-vei">VEI ${esc(event.vei)}</span>` : ''}
+              <p>${esc(event.summary)}</p>
+              <small>来源：${esc(event.source || 'GVP 与公开资料')}</small>
+            </div>
+          </article>`).join('')
+      : '<div class="video-placeholder">暂无可考据的结构化事件；可先看简介与 GVP 地质摘要。</div>';
+
+    return `
+      <section class="block story-intro">
+        <h3>${story ? '火山故事' : '资料速览'}</h3>
+        <p>${esc(intro || '暂无可展示的火山故事。')}</p>
+        ${tags.length ? `<div class="tags">${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+        ${
+          d?.eruptionCount != null
+            ? `<p class="note">GVP 英文摘要中明确写到“${esc(d.eruptionCountPhrase)}”，因此展示为 ${esc(d.eruptionCount)} 次；未做推断。</p>`
+            : ''
+        }
+      </section>
+      <section class="block">
+        <h3>关键喷发事件</h3>
+        <div class="story-events">${cards}</div>
+        <p class="note">事件仅采用 GVP 现有资料与公开史实；未核实的 VEI、伤亡与喷发次数不会在此展示。</p>
+      </section>`;
   }
 
   async _ensureSummary(id, target) {
@@ -703,6 +1015,38 @@ export class UI {
       if (token !== this.renderToken || !target.isConnected) return;
     }
     target.textContent = this.summaries[id]?.s || '暂无英文摘要';
+  }
+
+  /* ---------- 故事导览 ---------- */
+
+  renderTour(chapter, index, total) {
+    const { el } = this;
+    if (!chapter || !el.tourCard) return this.hideTour();
+    el.tourCard.hidden = false;
+    el.tourKicker.textContent = `CHAPTER ${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+    el.tourYear.textContent = chapter.yearLabel || formatYear(chapter.year);
+    el.tourTitle.textContent = chapter.title;
+    el.tourSubtitle.textContent = chapter.subtitle || '';
+    el.tourNarrative.textContent = chapter.narrative || '';
+    el.tourEvents.innerHTML = (chapter.events || [])
+      .map((event) => `
+        <li><span>${esc(formatYear(event.year))}</span>${esc(event.label)}</li>`)
+      .join('');
+    el.tourDots.innerHTML = Array.from({ length: total }, (_, i) => `
+      <button
+        class="tour-dot${i === index ? ' is-active' : ''}"
+        type="button"
+        data-tour-step="${i}"
+        aria-label="跳到第 ${i + 1} 章"
+      ></button>`).join('');
+    el.tourPrev.disabled = index === 0;
+    el.tourNext.textContent = index === total - 1 ? '完成导览' : '下一章';
+    el.tourNext.dataset.final = index === total - 1 ? '1' : '0';
+  }
+
+  hideTour() {
+    if (this.el.tourCard) this.el.tourCard.hidden = true;
+    this.setTourButtonActive(false);
   }
 
   /* ---------- 影像 ---------- */

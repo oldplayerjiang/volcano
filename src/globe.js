@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -45,8 +49,19 @@ export class Globe {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
     this.renderer = renderer;
     this.canUseHighDetail = renderer.capabilities.maxTextureSize >= 8192;
+
+    this.reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const lowPower = (navigator.hardwareConcurrency || 8) <= 4
+      || (navigator.deviceMemory || 8) <= 4
+      || this.canUseHighDetail === false;
+    this.postProcessingEnabled = !lowPower;
+    this.postPixelRatioCap = lowPower ? 1 : 1.5;
+    this._introPlaying = false;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
@@ -65,6 +80,7 @@ export class Globe {
     controls.autoRotateSpeed = 0.32;
     controls.addEventListener('start', () => {
       // 用户手动拖动时中断飞行动画
+      if (this.tween?.intro) this._introPlaying = false;
       this.tween = null;
     });
     this.controls = controls;
@@ -73,6 +89,7 @@ export class Globe {
     this._buildStars();
     this._buildEarth();
     this._buildAtmosphere();
+    this._setupPostProcessing();
 
     this.resize();
 
@@ -184,6 +201,22 @@ export class Globe {
     );
     this.clouds.renderOrder = 1;
     this.scene.add(this.clouds);
+
+    // 第二层薄云：缓慢反向漂移，让云带具备层次但不抢地表细节
+    const cloudsHighMap = cloudsMap.clone();
+    cloudsHighMap.wrapS = THREE.RepeatWrapping;
+    cloudsHighMap.offset.x = 0.36;
+    this.cloudsHigh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.0145, 64, 64),
+      new THREE.MeshLambertMaterial({
+        map: cloudsHighMap,
+        transparent: true,
+        opacity: 0.12,
+        depthWrite: false
+      })
+    );
+    this.cloudsHigh.renderOrder = 1;
+    this.scene.add(this.cloudsHigh);
 
     // 夜间城市灯光层：仅在背光半球显现，营造昼夜交界
     const lightsMap = loader.load(`${BASE}textures/earth_lights_2048.png`);
@@ -308,10 +341,12 @@ export class Globe {
           varying vec3 vSunDir;
           void main() {
             float f = 1.0 - max(dot(normalize(vNormal), normalize(vViewPos)), 0.0);
-            float a = pow(f, 3.2) * 0.9;
-            // 晨昏线附近偏暖，向阳面偏冷蓝
             float sun = max(dot(normalize(vWorldNormal), normalize(vSunDir)), 0.0);
-            vec3 col = mix(uWarm, uColor, smoothstep(0.05, 0.55, sun));
+            // 晨昏线窄带偏暖，向阳面冷蓝，夜侧保留极淡的余辉
+            float twilight = smoothstep(0.0, 0.18, sun) * (1.0 - smoothstep(0.24, 0.72, sun));
+            float a = pow(f, 3.5) * (0.48 + sun * 0.24);
+            vec3 cool = mix(vec3(0.20, 0.40, 0.72), uColor, 0.85);
+            vec3 col = mix(cool, uWarm, twilight * 0.72);
             gl_FragColor = vec4(col * a, 1.0);
           }
         `,
@@ -352,7 +387,7 @@ export class Globe {
             float dEarth = sqrt(max(1.0 - 1.0 / (uCamDist * uCamDist), 0.0));
             float dAtm = uRadius * sqrt(max(1.0 - (uRadius * uRadius) / (uCamDist * uCamDist), 0.0));
             float t = clamp((dAtm - d) / max(dAtm - dEarth, 1e-4), 0.0, 1.0);
-            float a = pow(t, 3.0) * 0.8;
+            float a = pow(t, 3.4) * 0.55;
             gl_FragColor = vec4(uColor * a, 1.0);
           }
         `,
@@ -468,6 +503,53 @@ export class Globe {
     return this.camera.position.length();
   }
 
+  _setupPostProcessing() {
+    const composer = new EffectComposer(this.renderer);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(this.width || window.innerWidth, this.height || window.innerHeight),
+      0.24,
+      0.45,
+      0.86
+    );
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+    this.bloomPass = bloom;
+    this.postProcessingAvailable = true;
+  }
+
+  /** 电影光影降级开关：关闭后直接走 renderer.render */
+  enablePostProcessing(enabled) {
+    if (!this.composer) return false;
+    this.postProcessingEnabled = Boolean(enabled);
+    return this.postProcessingEnabled;
+  }
+
+  /** 首屏由远及近的开场运镜；尊重 reduced-motion */
+  playIntro() {
+    if (this.reducedMotion || this._introPlaying || this.tween) return false;
+    const restoreAutoRotate = this.controls.autoRotate;
+    const startDir = latLonToVector3(8, 142, 1).normalize();
+    const endDir = latLonToVector3(18, 125, 1).normalize();
+    this._introPlaying = true;
+    this.setAutoRotate(false);
+    this.camera.position.copy(startDir).multiplyScalar(4.45);
+    this.camera.lookAt(0, 0, 0);
+    this.tween = {
+      start: performance.now(),
+      dur: 3400,
+      startDir,
+      startDist: 4.45,
+      endDist: 3.3,
+      q: new THREE.Quaternion().setFromUnitVectors(startDir, endDir),
+      qId: new THREE.Quaternion(),
+      intro: true,
+      restoreAutoRotateAfterTween: restoreAutoRotate
+    };
+    return true;
+  }
+
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
@@ -477,6 +559,10 @@ export class Globe {
     this.height = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    if (this.composer) {
+      this.composer.setPixelRatio(Math.min(dpr, this.postPixelRatioCap));
+      this.composer.setSize(w, h);
+    }
     this._applyViewOffset();
   }
 
@@ -507,7 +593,13 @@ export class Globe {
         .multiplyScalar(THREE.MathUtils.lerp(tw.startDist, tw.endDist, e));
       cam.position.copy(_tweenDir);
       cam.lookAt(0, 0, 0);
-      if (t >= 1) this.tween = null;
+      if (t >= 1) {
+        this.tween = null;
+        if (tw.intro) this._introPlaying = false;
+        if (tw.restoreAutoRotateAfterTween !== undefined) {
+          this.setAutoRotate(tw.restoreAutoRotateAfterTween);
+        }
+      }
     }
     this.controls.update();
 
@@ -519,11 +611,23 @@ export class Globe {
     if (this.rim) this.rim.material.uniforms.uSunPosition.value.copy(this.sun.position);
     if (this.nightLights) this.nightLights.material.uniforms.uSunDir.value.copy(this.sunDir);
 
+    const dist = cam.position.length();
     if (this.clouds) {
-      this.clouds.rotation.y += dt * 0.0035;
+      this.clouds.rotation.y += this.reducedMotion ? 0 : dt * 0.0035;
       // 拉近时淡化云层，避免低分辨率云图遮挡地表细节
-      const dist = cam.position.length();
-      this.clouds.material.opacity = THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 1.3, 2.6, 0.14, 0.62), 0.14, 0.62);
+      this.clouds.material.opacity = THREE.MathUtils.clamp(
+        THREE.MathUtils.mapLinear(dist, 1.3, 2.6, 0.14, 0.62),
+        0.14,
+        0.62
+      );
+    }
+    if (this.cloudsHigh) {
+      this.cloudsHigh.rotation.y -= this.reducedMotion ? 0 : dt * 0.0022;
+      this.cloudsHigh.material.opacity = THREE.MathUtils.clamp(
+        THREE.MathUtils.mapLinear(dist, 1.3, 2.6, 0.03, 0.14),
+        0.03,
+        0.14
+      );
     }
 
     // 画面中心偏移的平滑过渡
@@ -535,10 +639,11 @@ export class Globe {
       this._applyViewOffset();
     }
 
-    this.halo.material.uniforms.uCamDist.value = cam.position.length();
+    if (this.halo) this.halo.material.uniforms.uCamDist.value = dist;
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer && this.postProcessingEnabled) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 }

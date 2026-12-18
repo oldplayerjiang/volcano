@@ -33,6 +33,25 @@ export const TERRAIN_CONFIG = {
     shockEvery: 2.4      // 地面冲击波间隔（秒）
   },
 
+  // 地形分析工具开关，均可在低性能场景关闭
+  tools: {
+    replay: true,
+    profile: true,
+    measure: true,
+    compare: true
+  },
+
+  replay: {
+    duration: 14,        // 一轮历史事件回放的秒数
+    defaultPlaying: true
+  },
+
+  profile: {
+    length: 12000,       // 剖面样线长度（米）
+    samples: 48,         // 采样点数
+    heading: 90          // 从火口向正东方向取样
+  },
+
   // 视角预设：heading/pitch 为相对火口的相机角度，range 为距离（米）
   viewPresets: {
     overview: { heading: 30, pitch: -35, range: 6500, label: '全景' },

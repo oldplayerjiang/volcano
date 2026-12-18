@@ -179,6 +179,20 @@ input {
   text-shadow: 0 0 10px rgba(255, 158, 106, 0.35);
 }
 
+@keyframes intro-title {
+  from { opacity: 0; transform: translateY(10px); filter: blur(6px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+body.intro-playing .brand-text h1,
+body.intro-playing .brand-text p {
+  animation: intro-title 1.5s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+}
+
+body.intro-playing .brand-text p {
+  animation-delay: 0.24s;
+}
+
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -1450,9 +1464,16 @@ input {
   color: #d9e8ff;
 }
 .terrain-view-btns,
-.terrain-nav-btns {
+.terrain-nav-btns,
+.terrain-analysis-btns {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
+}
+.terrain-tools button.is-on {
+  background: var(--accent-soft);
+  border-color: rgba(255, 106, 61, 0.55);
+  color: #ffd3c2;
 }
 .terrain-shot {
   margin-left: auto;
@@ -1532,6 +1553,712 @@ input {
   }
   .timeline-ticks span:nth-child(even) {
     display: none;
+  }
+}
+
+/* ---------- 故事导览与火山故事 ---------- */
+.btn.is-on {
+  background: var(--accent-soft);
+  border-color: rgba(255, 106, 61, 0.55);
+  color: #ffd3c2;
+}
+
+.detail-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(11, 17, 29, 0.98) 70%, rgba(11, 17, 29, 0.78));
+}
+
+.detail-tab {
+  min-width: 86px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.18s, border-color 0.18s, background 0.18s;
+}
+
+.detail-tab:hover {
+  color: var(--text);
+  border-color: var(--border-bright);
+}
+
+.detail-tab.is-active {
+  color: #ffd8c8;
+  background: var(--accent-soft);
+  border-color: rgba(255, 106, 61, 0.45);
+}
+
+.detail-view[hidden] {
+  display: none;
+}
+
+.story-intro > p {
+  color: rgba(238, 243, 251, 0.86);
+}
+
+.story-events {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.story-event {
+  display: grid;
+  grid-template-columns: 68px 1fr;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(143, 192, 255, 0.18);
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(20, 32, 54, 0.78), rgba(10, 16, 28, 0.78));
+}
+
+.story-year {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+  line-height: 1.4;
+}
+
+.story-event-body h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.story-event-body p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: rgba(238, 243, 251, 0.78);
+}
+
+.story-event-body small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.story-vei {
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 200, 61, 0.14);
+  border: 1px solid rgba(255, 200, 61, 0.35);
+  color: #ffe3a3;
+  font-size: 10px;
+}
+
+.timeline-track {
+  position: relative;
+}
+
+.timeline-events {
+  position: absolute;
+  inset: -7px 0 auto;
+  height: 16px;
+  pointer-events: none;
+}
+
+.timeline-event {
+  position: absolute;
+  top: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.timeline-event span {
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: 4px auto;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 10px rgba(255, 106, 61, 0.75);
+  transition: transform 0.18s, box-shadow 0.18s;
+}
+
+.timeline-event:hover span,
+.timeline-event:focus-visible span {
+  transform: scale(1.45);
+  box-shadow: 0 0 16px rgba(255, 106, 61, 0.95);
+}
+
+.tour-card {
+  position: fixed;
+  right: 24px;
+  bottom: 112px;
+  z-index: 20;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(62vh, 560px);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid rgba(143, 192, 255, 0.24);
+  border-radius: var(--radius);
+  background: linear-gradient(155deg, rgba(16, 26, 45, 0.94), rgba(7, 12, 22, 0.92));
+  box-shadow: var(--shadow), 0 0 40px rgba(91, 143, 255, 0.12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: tour-in 0.35s cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+
+.tour-card[hidden] {
+  display: none;
+}
+
+@keyframes tour-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.tour-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tour-kicker {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: #8fc0ff;
+}
+
+.tour-year {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-2);
+}
+
+.tour-content h2 {
+  margin: 14px 0 4px;
+  font-size: 22px;
+  line-height: 1.25;
+}
+
+.tour-subtitle {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #8fc0ff;
+}
+
+.tour-narrative {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: rgba(238, 243, 251, 0.82);
+}
+
+.tour-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tour-events li {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tour-events span {
+  margin-right: 6px;
+  color: #ffd3c2;
+}
+
+.tour-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.tour-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.tour-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+  transition: transform 0.18s, background 0.18s;
+}
+
+.tour-dot.is-active {
+  background: var(--accent);
+  transform: scale(1.35);
+  box-shadow: 0 0 10px rgba(255, 106, 61, 0.65);
+}
+
+.tour-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.tour-actions button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-bright);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tour-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tour-actions .is-primary {
+  border-color: rgba(255, 106, 61, 0.6);
+  background: var(--accent-soft);
+  color: #ffd8c8;
+}
+
+@media (max-width: 900px) {
+  .tour-card {
+    left: 16px;
+    right: 16px;
+    bottom: 104px;
+    width: auto;
+    max-height: 52vh;
+  }
+}
+
+@media (max-width: 640px) {
+  .tour-card {
+    left: 12px;
+    right: 12px;
+    bottom: 88px;
+    max-height: 48vh;
+    padding: 14px;
+  }
+  .tour-content h2 { font-size: 18px; }
+  .tour-narrative { font-size: 12px; }
+  .story-event { grid-template-columns: 58px 1fr; gap: 8px; padding: 10px; }
+}
+
+/* ---------- 数据深度：事件分级与火山对比 ---------- */
+.event-scale-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.event-scale-row {
+  display: grid;
+  grid-template-columns: 78px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.event-scale-year {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-2);
+}
+
+.event-scale-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+
+.event-scale-main span {
+  color: var(--muted);
+}
+
+.event-scale-row em {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 106, 61, 0.35);
+  background: var(--accent-soft);
+  color: #ffd8c8;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.event-scale-row em.is-muted {
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+}
+
+.compare-controls {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.compare-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.compare-controls select {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-bright);
+  border-radius: 8px;
+  background: rgba(6, 11, 20, 0.9);
+  color: var(--text);
+}
+
+.compare-vs {
+  padding-bottom: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.compare-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(143, 192, 255, 0.18);
+  border-radius: 12px;
+  background: linear-gradient(150deg, rgba(22, 34, 56, 0.72), rgba(9, 15, 26, 0.72));
+}
+
+.compare-card img {
+  width: 100%;
+  height: 90px;
+  object-fit: cover;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+
+.compare-card h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.compare-card h4 small {
+  display: block;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.compare-card dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.compare-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+}
+
+.compare-card dt {
+  flex: none;
+  color: var(--muted);
+}
+
+.compare-card dd {
+  margin: 0;
+  text-align: right;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .event-scale-row { grid-template-columns: 64px 1fr; }
+  .event-scale-row em { grid-column: 2; justify-self: start; }
+  .compare-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- 地形分析工具 ---------- */
+.terrain-tool-panel {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  width: min(360px, calc(100% - 32px));
+  max-height: calc(100% - 120px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid rgba(143, 192, 255, 0.22);
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(16, 26, 45, 0.94), rgba(7, 12, 22, 0.92));
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.terrain-tool-panel[hidden] {
+  display: none;
+}
+
+.terrain-tool-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.terrain-tool-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.terrain-tool-head p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.terrain-tool-head button,
+.measure-modes button {
+  padding: 4px 10px;
+  border: 1px solid var(--border-bright);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.measure-modes {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  white-space: nowrap;
+}
+.measure-modes button {
+  white-space: nowrap;
+}
+
+.measure-modes button.is-on {
+  background: var(--accent-soft);
+  border-color: rgba(255, 106, 61, 0.5);
+}
+
+.replay-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.replay-events li {
+  display: grid;
+  grid-template-columns: 68px 1fr;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.replay-events li.is-active {
+  border-color: rgba(255, 106, 61, 0.55);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.replay-events b {
+  display: block;
+  font-weight: 600;
+}
+
+.replay-events em {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 200, 61, 0.14);
+  color: #ffe3a3;
+  font-style: normal;
+}
+
+.terrain-tool-note,
+.measure-result,
+.terrain-tool-empty {
+  margin: 10px 0 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.terrain-profile-svg {
+  width: 100%;
+  height: 140px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(12, 20, 34, 0.9), rgba(6, 10, 18, 0.9));
+}
+
+.profile-grid {
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1;
+}
+
+.profile-line {
+  fill: none;
+  stroke: #ffb37a;
+  stroke-width: 2;
+}
+
+.profile-area {
+  fill: rgba(255, 106, 61, 0.16);
+}
+
+.terrain-compare-select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.terrain-compare-select select {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-bright);
+  border-radius: 8px;
+  background: rgba(6, 11, 20, 0.9);
+  color: var(--text);
+}
+
+.terrain-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.terrain-compare-grid article {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid rgba(143, 192, 255, 0.18);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.terrain-compare-grid h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+
+.terrain-compare-grid dl {
+  margin: 0;
+}
+
+.terrain-compare-grid dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.terrain-compare-grid dt {
+  color: var(--muted);
+}
+
+.terrain-compare-grid dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .terrain-tool-panel {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100% - 16px);
+    max-height: 42%;
+  }
+  .terrain-compare-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- 收尾适配 ---------- */
+.controls {
+  flex-wrap: wrap;
+  max-width: calc(100vw - 380px);
+}
+
+.topbar-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .controls {
+    bottom: 76px;
+    max-width: calc(100vw - 24px);
+  }
+  .data-modal { padding: 10px; }
+  .data-head,
+  .data-body { padding-left: 16px; padding-right: 16px; }
+}
+
+@media (min-width: 1280px) {
+  body.detail-open .tour-card {
+    right: 432px;
   }
 }
 

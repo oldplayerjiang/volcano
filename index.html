@@ -25,6 +25,7 @@
         </div>
         <div class="topbar-actions">
           <button id="btn-sidebar" class="btn btn-ghost only-mobile" type="button">火山列表</button>
+          <button id="btn-tour" class="btn btn-ghost" type="button" aria-pressed="false">故事导览</button>
           <button id="btn-insights" class="btn btn-ghost" type="button">数据洞察</button>
           <button id="btn-video" class="btn btn-primary" type="button">火山影像</button>
         </div>
@@ -59,6 +60,20 @@
                 <option value="holocene">全新世/不明</option>
               </select>
             </label>
+            <label class="filter">
+              <span>地区</span>
+              <select id="filter-region"><option value="">全部地区</option></select>
+            </label>
+            <label class="filter">
+              <span>海拔</span>
+              <select id="filter-elevation">
+                <option value="">全部海拔</option>
+                <option value="submarine">海底火山</option>
+                <option value="low">低于 1000 米</option>
+                <option value="mid">1000–3000 米</option>
+                <option value="high">3000 米以上</option>
+              </select>
+            </label>
             <button class="filter-reset" id="filter-reset" type="button">重置</button>
           </div>
         </div>
@@ -75,9 +90,12 @@
             <span class="timeline-label">历史喷发时间轴</span>
             <span class="timeline-year" id="timeline-year">2026</span>
           </div>
-          <input type="range" id="timeline-range" min="1500" max="2026" value="2026" step="1" aria-label="喷发年份" />
+          <div class="timeline-track">
+            <input type="range" id="timeline-range" min="1" max="2026" value="2026" step="1" aria-label="喷发年份" />
+            <div class="timeline-events" id="timeline-events" aria-label="著名喷发事件"></div>
+          </div>
           <div class="timeline-ticks">
-            <span>1500</span><span>1700</span><span>1800</span><span>1900</span><span>2000</span><span>至今</span>
+            <span>公元 1</span><span>1000</span><span>1500</span><span>1800</span><span>2000</span><span>至今</span>
           </div>
         </div>
         <button class="timeline-reset" id="timeline-reset" type="button" title="显示全部">全部</button>
@@ -87,6 +105,7 @@
         <button class="chip is-on" id="toggle-rotate" type="button" aria-pressed="true">自动旋转</button>
         <button class="chip" id="toggle-plates" type="button" aria-pressed="false">板块边界</button>
         <button class="chip" id="toggle-hd" type="button" aria-pressed="false">高清地表</button>
+        <button class="chip" id="toggle-cinema" type="button" aria-pressed="true">电影光影</button>
         <button class="chip" id="btn-reset" type="button">重置视角</button>
       </div>
 
@@ -128,6 +147,29 @@
         </div>
       </div>
 
+      <aside class="tour-card" id="tour-card" hidden aria-live="polite" aria-label="故事导览">
+        <header class="tour-head">
+          <div>
+            <span class="tour-kicker" id="tour-kicker"></span>
+            <span class="tour-year" id="tour-year"></span>
+          </div>
+          <button class="icon-btn" type="button" data-tour-close aria-label="退出导览">×</button>
+        </header>
+        <div class="tour-content">
+          <h2 id="tour-title"></h2>
+          <p class="tour-subtitle" id="tour-subtitle"></p>
+          <p class="tour-narrative" id="tour-narrative"></p>
+          <ul class="tour-events" id="tour-events"></ul>
+        </div>
+        <footer class="tour-foot">
+          <div class="tour-dots" id="tour-dots" aria-label="章节选择"></div>
+          <div class="tour-actions">
+            <button type="button" id="tour-prev">上一章</button>
+            <button type="button" id="tour-next" class="is-primary">下一章</button>
+          </div>
+        </footer>
+      </aside>
+
       <div class="terrain-modal" id="terrain-modal" hidden>
         <div class="terrain-dialog" role="dialog" aria-modal="true" aria-label="3D 火山地形">
           <header class="terrain-head">
@@ -142,6 +184,7 @@
             <div id="terrain-container"></div>
             <div class="terrain-status" id="terrain-status">正在加载 3D 地形引擎…</div>
             <div class="terrain-info" id="terrain-info"></div>
+            <div class="terrain-tool-panel" id="terrain-tool-panel" hidden></div>
           </div>
           <footer class="terrain-foot">
             <div class="terrain-tools">
@@ -149,6 +192,12 @@
                 <button type="button" data-terrain-view="overview">全景</button>
                 <button type="button" data-terrain-view="side">侧视</button>
                 <button type="button" data-terrain-view="top">俯视</button>
+              </div>
+              <div class="terrain-analysis-btns" aria-label="地形分析工具">
+                <button type="button" data-terrain-tool="replay">喷发回放</button>
+                <button type="button" data-terrain-tool="profile">地形剖面</button>
+                <button type="button" data-terrain-tool="measure">测距测面</button>
+                <button type="button" data-terrain-tool="compare">多火山对比</button>
               </div>
               <div class="terrain-nav-btns" aria-label="切换火山">
                 <button type="button" data-terrain-nav="prev" title="上一座">‹ 上一座</button>

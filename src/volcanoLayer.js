@@ -159,6 +159,9 @@ export class VolcanoLayer {
       col[i * 3 + 2] = color.b;
       size[i] = CLASS_SIZE[cls.key] ?? 8;
     });
+    this.baseColors = col.slice();
+    this._highlightYear = null;
+    this._highlightIndex = -1;
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -271,6 +274,34 @@ export class VolcanoLayer {
   setTimeYear(year) {
     this._timeYear = year;
     this._applyVisibility();
+  }
+
+  /** 导览事件年份高亮：只改变颜色，不改变时间轴筛选的可见性 */
+  setHighlightYear(year, focusIndex = -1) {
+    this._highlightYear = year == null ? null : Number(year);
+    this._highlightIndex = Number.isInteger(focusIndex) ? focusIndex : -1;
+    const attr = this.points.geometry.getAttribute('aColor');
+    const arr = attr.array;
+    if (this._highlightYear == null) {
+      arr.set(this.baseColors);
+      attr.needsUpdate = true;
+      return;
+    }
+    for (let i = 0; i < this.list.length; i++) {
+      const y = this.list[i].y;
+      const related = i === this._highlightIndex
+        || (typeof y === 'number' && y >= this._highlightYear && y <= this._highlightYear + 50);
+      const k = related ? 1 : 0.16;
+      arr[i * 3] = this.baseColors[i * 3] * k;
+      arr[i * 3 + 1] = this.baseColors[i * 3 + 1] * k;
+      arr[i * 3 + 2] = this.baseColors[i * 3 + 2] * k;
+      if (i === this._highlightIndex) {
+        arr[i * 3] = Math.min(1, arr[i * 3] * 1.4 + 0.18);
+        arr[i * 3 + 1] = Math.min(1, arr[i * 3 + 1] * 1.4 + 0.1);
+        arr[i * 3 + 2] = Math.min(1, arr[i * 3 + 2] * 1.4 + 0.05);
+      }
+    }
+    attr.needsUpdate = true;
   }
 
   /** 屏幕空间拾取：返回距离点击位置最近的可见火山索引，没有则为 -1 */

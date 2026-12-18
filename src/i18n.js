@@ -347,6 +347,29 @@ export function activityClass(y) {
   return ACTIVITY_CLASSES[3];
 }
 
+export const ELEVATION_BANDS = [
+  { key: 'submarine', label: '海底火山', test: (el) => el < 0 },
+  { key: 'low', label: '海拔 < 1000 米', test: (el) => el >= 0 && el < 1000 },
+  { key: 'mid', label: '海拔 1000–3000 米', test: (el) => el >= 1000 && el < 3000 },
+  { key: 'high', label: '海拔 ≥ 3000 米', test: (el) => el >= 3000 }
+];
+
+export function elevationBand(el) {
+  if (typeof el !== 'number' || !Number.isFinite(el)) return null;
+  return ELEVATION_BANDS.find((band) => band.test(el)) || null;
+}
+
+/** VEI 只标注公开史实中明确给出的等级 */
+export function tVei(vei) {
+  if (!Number.isFinite(vei)) return '未分级';
+  if (vei >= 8) return 'VEI 8 · 灾难级';
+  if (vei === 7) return 'VEI 7 · 超大规模';
+  if (vei === 6) return 'VEI 6 · 极大规模';
+  if (vei === 5) return 'VEI 5 · 大规模';
+  if (vei === 4) return 'VEI 4 · 中等规模';
+  return `VEI ${vei}`;
+}
+
 /** 经纬度显示 */
 export function formatCoords(lat, lon) {
   const ns = lat >= 0 ? 'N' : 'S';

@@ -51,6 +51,18 @@ const pinyinFor = (text) => {
   return `${full} ${initials}`;
 };
 
+/** 仅从 GVP 地质摘要中抽取明确写出的“N eruptions”，不做推测或补算 */
+const parseEruptionCount = (summary) => {
+  if (!summary) return null;
+  const match = summary.match(/\b((?:more than|over|at least|about|approximately|roughly)\s+)?(\d{1,4})\s+(?:confirmed\s+|historical\s+|known\s+|recorded\s+)?eruptions\b/i);
+  if (!match) return null;
+  const count = Number(match[2]);
+  if (!Number.isFinite(count) || count <= 0) return null;
+  // 未带程度词时排除“1631 eruption”这类年份误判；年份也不应被当作次数
+  if (!match[1] && count >= 1000 && count <= new Date().getFullYear()) return null;
+  return { count, phrase: match[0].replace(/\s+/g, ' ').trim(), qualified: Boolean(match[1]) };
+};
+
 /** 为每座火山生成一句中文概述（依据 GVP 字段拼装） */
 const buildOverview = (v, name) => {
   const sub = tSubregion(v.sr);
@@ -108,6 +120,7 @@ for (const f of raw.features) {
   list.push(v);
 
   const summary = clean(p.Geological_Summary) || null;
+  const eruption = parseEruptionCount(summary);
   const core = {
     p: p.Primary_Photo_Link || null,
     pc: clean(p.Primary_Photo_Caption) || null,
@@ -115,7 +128,10 @@ for (const f of raw.features) {
     d: cur ? cur.desc : null,
     tg: cur ? cur.tags || [] : [],
     o: buildOverview(v, zhName || v.n),
-    hs: Boolean(summary)
+    hs: Boolean(summary),
+    eruptionCount: eruption?.count ?? null,
+    eruptionCountPhrase: eruption?.phrase ?? null,
+    eruptionCountQualified: eruption?.qualified ?? false
   };
   detailsCore[id] = core;
   details[id] = { s: summary, ...core };
@@ -151,3 +167,4 @@ stat('1900–1999 年喷发', (v) => v.y !== null && v.y >= 1900 && v.y < 2000);
 stat('公元 1–1899 年喷发', (v) => v.y !== null && v.y > 0 && v.y < 1900);
 stat('年代不明/全新世', (v) => v.y === null || v.y <= 0);
 stat('海底火山（海拔为负）', (v) => v.el !== null && v.el < 0);
+stat('摘要含明确喷发次数', (v) => detailsCore[v.id]?.eruptionCount != null);

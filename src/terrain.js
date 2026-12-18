@@ -1,6 +1,9 @@
 import { TERRAIN_CONFIG } from './terrain-config.js';
+import { getVolcanoStory } from './stories.js';
+import { formatElevation, formatYear, tCountry, tEvidence, tRegion, tType, tVei } from './i18n.js';
 
 const BASE = import.meta.env.BASE_URL;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 let Cesium = null;
 let viewer = null;
@@ -13,6 +16,13 @@ let shockInterval = null;
 let eruptionEntities = [];
 let eruptionListeners = [];
 let infoEl = null;
+let terrainList = [];
+let toolEntities = [];
+let toolPanel = null;
+let activeTool = null;
+let measureMode = null;
+let measurePoints = [];
+let replayState = null;
 
 /** 首次打开时动态加载 Cesium，避免进入首屏包体 */
 async function ensureCesium() {
@@ -62,6 +72,7 @@ function stopEruption() {
   }
   eruptionEntities = [];
   eruptionListeners = [];
+  replayState = null;
   if (shockInterval) {
     clearInterval(shockInterval);
     shockInterval = null;
@@ -78,7 +89,22 @@ function startEruption(volcano) {
   const scene = viewer.scene;
   const lon = volcano.lo;
   const lat = volcano.la;
-  const start = Cesium.JulianDate.now();
+  const story = getVolcanoStory(volcano.id);
+  const events = story?.events?.slice().sort((a, b) => a.year - b.year) || [{
+    year: typeof volcano.y === 'number' ? volcano.y : 0,
+    label: '现有活动记录',
+    summary: '',
+    source: 'GVP'
+  }];
+  replayState = {
+    events,
+    progress: 0,
+    index: 0,
+    clock: 0,
+    last: performance.now(),
+    playing: TERRAIN_CONFIG.replay.defaultPlaying,
+    intensity: 1
+  };
   const fireImg = makeParticleImage('rgba(255,240,180,1)', 'rgba(255,120,40,0.85)');
   const smokeImg = makeParticleImage('rgba(150,140,130,0.95)', 'rgba(110,110,115,0.5)');
 
@@ -117,11 +143,11 @@ function startEruption(volcano) {
   // 每帧更新粒子位置、大小与透明度
   const tick = () => {
     if (viewer.isDestroyed()) return;
-    const now = Cesium.JulianDate.now();
-    const time = Cesium.JulianDate.secondsDifference(now, start);
+    const intensity = updateReplayState();
+    const time = replayState.clock;
     for (const part of [...fireParts, ...smokeParts]) {
       const k = ((time / part.life) + part.offset) % 1;
-      const h = part.speed * part.life * k;
+      const h = part.speed * intensity * part.life * k;
       const spread = (part.fire ? 30 : 90) * k * part.radial;
       const east = Math.cos(part.angle) * spread + h * 0.12;
       const north = Math.sin(part.angle) * spread;
@@ -131,12 +157,12 @@ function startEruption(volcano) {
       const offset = new Cesium.Cartesian3(east, north, h);
       const world = Cesium.Matrix4.multiplyByPoint(enu, offset, new Cesium.Cartesian3());
       part.entity.position = world;
-      const size = (part.fire ? 26 : 40) * (0.6 + k * (part.fire ? 0.6 : 2.2));
+      const size = (part.fire ? 26 : 40) * (0.6 + k * (part.fire ? 0.6 : 2.2)) * (0.85 + intensity * 0.15);
       part.entity.billboard.width = size;
       part.entity.billboard.height = size;
-      const alpha = part.fire
+      const alpha = (part.fire
         ? Math.min(1, k * 8) * (1 - k)
-        : Math.min(1, k * 6) * Math.pow(1 - k, 1.2) * 0.85;
+        : Math.min(1, k * 6) * Math.pow(1 - k, 1.2) * 0.85) * Math.min(1, intensity);
       part.entity.billboard.color = Cesium.Color.fromCssColorString(part.fire ? '#ffd27a' : '#9aa0a8').withAlpha(alpha);
     }
   };
@@ -145,8 +171,9 @@ function startEruption(volcano) {
 
   // 地面冲击波：周期性生成快速扩张并淡出的光环
   const spawnShock = () => {
-    if (viewer.isDestroyed()) return;
-    const shockStart = Cesium.JulianDate.now();
+    if (viewer.isDestroyed() || !replayState?.playing) return;
+    const shockStart = replayState.clock;
+    const intensity = replayState.intensity;
     const entity = viewer.entities.add({
       position: Cesium.Cartesian3.fromDegrees(lon, lat, summit + 6),
       ellipse: {
@@ -160,10 +187,10 @@ function startEruption(volcano) {
     eruptionEntities.push(entity);
     const shockTick = () => {
       if (viewer.isDestroyed()) return;
-      const elapsed = Cesium.JulianDate.secondsDifference(Cesium.JulianDate.now(), shockStart);
+      const elapsed = replayState ? replayState.clock - shockStart : 0;
       const t = elapsed / 1.8;
       if (t >= 1) return;
-      const s = 40 + t * 1200;
+      const s = 40 + t * 1200 * intensity;
       entity.ellipse.semiMinorAxis = s;
       entity.ellipse.semiMajorAxis = s;
       entity.ellipse.material = Cesium.Color.fromCssColorString('#ffb066').withAlpha(0.75 * (1 - t));
@@ -197,16 +224,263 @@ function renderInfo(volcano) {
     </dl>`;
 }
 
+function clearToolEntities() {
+  if (!viewer || viewer.isDestroyed()) return;
+  for (const entity of toolEntities) viewer.entities.remove(entity);
+  toolEntities = [];
+}
+
+function resetTools() {
+  clearToolEntities();
+  activeTool = null;
+  measureMode = null;
+  measurePoints = [];
+  if (toolPanel) {
+    toolPanel.hidden = true;
+    toolPanel.innerHTML = '';
+  }
+  document.querySelectorAll('[data-terrain-tool]').forEach((btn) => btn.classList.remove('is-on'));
+}
+
+function showToolPanel(html) {
+  if (!toolPanel) return;
+  toolPanel.innerHTML = html;
+  toolPanel.hidden = false;
+}
+
+function updateReplayState() {
+  if (!replayState) return 1;
+  const now = performance.now();
+  const dt = Math.min((now - replayState.last) / 1000, 0.1);
+  replayState.last = now;
+  if (replayState.playing) {
+    replayState.clock += dt;
+    replayState.progress = (replayState.progress + dt / TERRAIN_CONFIG.replay.duration) % 1;
+  }
+  const events = replayState.events;
+  if (!events.length) return 1;
+  const index = Math.min(events.length - 1, Math.floor(replayState.progress * events.length));
+  if (index !== replayState.index) {
+    replayState.index = index;
+    toolPanel?.querySelectorAll('[data-replay-event]').forEach((node) => {
+      node.classList.toggle('is-active', Number(node.dataset.replayEvent) === index);
+    });
+  }
+  const event = events[index];
+  const intensity = event.vei >= 7 ? 1.55 : event.vei === 6 ? 1.35 : event.vei === 5 ? 1.18 : 1;
+  replayState.intensity = intensity;
+  return intensity;
+}
+
+function renderReplayPanel() {
+  if (!replayState) {
+    showToolPanel('<p class="terrain-tool-empty">当前火山没有可回放的喷发特效。</p>');
+    return;
+  }
+  showToolPanel(`
+    <div class="terrain-tool-head">
+      <div><h3>喷发历史回放</h3><p>按公开史实事件切换视觉强度，暂停时冻结粒子。</p></div>
+      <button type="button" data-replay-toggle>${replayState.playing ? '暂停' : '继续'}</button>
+    </div>
+    <ol class="replay-events">
+      ${replayState.events.map((event, index) => `
+        <li data-replay-event="${index}" class="${index === replayState.index ? 'is-active' : ''}">
+          <span>${esc(formatYear(event.year))}</span>
+          <div><b>${esc(event.label)}</b>${event.vei ? `<em>${esc(tVei(event.vei))}</em>` : ''}</div>
+        </li>`).join('')}
+    </ol>
+    <p class="terrain-tool-note">视觉强度仅服务于叙事，不代表重新估算 VEI 或伤亡。</p>`);
+}
+
+function openProfileTool() {
+  if (!viewer || viewer.isDestroyed() || !currentVolcano) return;
+  clearToolEntities();
+  const cfg = TERRAIN_CONFIG.profile;
+  const heading = Cesium.Math.toRadians(cfg.heading);
+  const metersPerLat = 111320;
+  const metersPerLon = 111320 * Math.max(0.15, Math.cos(Cesium.Math.toRadians(currentVolcano.la)));
+  const positions = [];
+  const heights = [];
+  for (let i = 0; i < cfg.samples; i++) {
+    const dist = (i / (cfg.samples - 1)) * cfg.length;
+    const lat = currentVolcano.la + Math.cos(heading) * dist / metersPerLat;
+    const lon = currentVolcano.lo + Math.sin(heading) * dist / metersPerLon;
+    const carto = Cesium.Cartographic.fromDegrees(lon, lat);
+    const h = viewer.scene.globe.getHeight(carto);
+    heights.push(Number.isFinite(h) ? h : 0);
+    positions.push(Cesium.Cartesian3.fromDegrees(lon, lat, 20));
+  }
+  toolEntities.push(viewer.entities.add({
+    polyline: {
+      positions,
+      width: 3,
+      clampToGround: true,
+      material: Cesium.Color.fromCssColorString('#ffb37a').withAlpha(0.85)
+    }
+  }));
+
+  const min = Math.min(...heights);
+  const max = Math.max(...heights);
+  const range = Math.max(1, max - min);
+  const points = heights.map((h, i) => {
+    const x = (i / (heights.length - 1)) * 560 + 20;
+    const y = 120 - ((h - min) / range) * 96;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  showToolPanel(`
+    <div class="terrain-tool-head"><div><h3>火口到山脚剖面</h3><p>样线长 ${cfg.length / 1000} km，共 ${cfg.samples} 个采样点。</p></div></div>
+    <svg class="terrain-profile-svg" viewBox="0 0 600 150" aria-label="地形剖面图">
+      <path d="M20,120 L${points} L580,120 Z" fill="rgba(255,106,61,0.16)" />
+      <polyline points="${points}" fill="none" stroke="#ffb37a" stroke-width="2" />
+      <line x1="20" y1="120" x2="580" y2="120" stroke="rgba(255,255,255,0.18)" />
+    </svg>
+    <div class="profile-stats"><span>最低 ${Math.round(min)} m</span><span>最高 ${Math.round(max)} m</span></div>`);
+}
+
+function openMeasureTool(mode = 'distance') {
+  clearToolEntities();
+  measureMode = mode;
+  measurePoints = [];
+  showToolPanel(`
+    <div class="terrain-tool-head">
+      <div><h3>测距与面积</h3><p>在地形上连续点击取点，再次点击当前工具可退出。</p></div>
+      <div class="measure-modes">
+        <button type="button" data-measure-mode="distance" class="${mode === 'distance' ? 'is-on' : ''}">测距</button>
+        <button type="button" data-measure-mode="area" class="${mode === 'area' ? 'is-on' : ''}">面积</button>
+      </div>
+    </div>
+    <p class="measure-result" data-role="measure-result">${mode === 'distance' ? '点击两点计算距离。' : '点击至少三点计算球面面积。'}</p>`);
+}
+
+function sphericalArea(points) {
+  if (points.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = Cesium.Cartographic.fromCartesian(points[i]);
+    const b = Cesium.Cartographic.fromCartesian(points[(i + 1) % points.length]);
+    sum += (b.longitude - a.longitude) * (2 + Math.sin(a.latitude) + Math.sin(b.latitude));
+  }
+  const radius = viewer?.scene?.globe?.ellipsoid?.maximumRadius || Cesium.Ellipsoid.WGS84.maximumRadius;
+  return Math.abs(sum * radius * radius / 2);
+}
+
+function redrawMeasure() {
+  clearToolEntities();
+  const result = toolPanel?.querySelector('[data-role="measure-result"]');
+  if (!measurePoints.length) return;
+  for (const point of measurePoints) {
+    toolEntities.push(viewer.entities.add({
+      position: point,
+      point: { pixelSize: 8, color: Cesium.Color.fromCssColorString('#ff6a3d'), outlineColor: Cesium.Color.WHITE, outlineWidth: 2 }
+    }));
+  }
+  if (measureMode === 'distance') {
+    if (measurePoints.length >= 2) {
+      const start = measurePoints[measurePoints.length - 2];
+      const end = measurePoints[measurePoints.length - 1];
+      const distance = Cesium.Cartesian3.distance(start, end);
+      toolEntities.push(viewer.entities.add({
+        polyline: { positions: [start, end], width: 3, material: Cesium.Color.fromCssColorString('#ffb37a') }
+      }));
+      toolEntities.push(viewer.entities.add({
+        position: Cesium.Cartesian3.midpoint(start, end, new Cesium.Cartesian3()),
+        label: {
+          text: `${Math.round(distance)} m`,
+          font: '600 13px sans-serif',
+          fillColor: Cesium.Color.WHITE,
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString('#0b1220')
+        }
+      }));
+      if (result) result.textContent = `距离：${Math.round(distance)} 米（累计 ${measurePoints.length} 点）`;
+    } else if (result) result.textContent = '再点击一点完成距离测量。';
+    return;
+  }
+  if (measurePoints.length >= 3) {
+    const area = sphericalArea(measurePoints);
+    toolEntities.push(viewer.entities.add({
+      polygon: {
+        hierarchy: measurePoints,
+        material: Cesium.Color.fromCssColorString('#5b8fff').withAlpha(0.2),
+        outline: true,
+        outlineColor: Cesium.Color.fromCssColorString('#8fc0ff')
+      }
+    }));
+    if (result) result.textContent = `面积：${(area / 1e6).toFixed(2)} km²（${measurePoints.length} 点）`;
+  } else if (result) result.textContent = `已取 ${measurePoints.length} 点，至少再取 ${3 - measurePoints.length} 点。`;
+}
+
+function addMeasurePoint(screenPosition) {
+  if (!viewer || viewer.isDestroyed() || activeTool !== 'measure') return;
+  const picked = viewer.scene.pickPosition(screenPosition)
+    || viewer.camera.pickEllipsoid(screenPosition, viewer.scene.globe.ellipsoid);
+  if (!picked) return;
+  measurePoints.push(picked);
+  redrawMeasure();
+}
+
+function renderCompareCards() {
+  const select = toolPanel?.querySelector('[data-compare-volcano]');
+  const host = toolPanel?.querySelector('[data-role="compare-result"]');
+  if (!select || !host || !currentVolcano) return;
+  const other = terrainList.find((v) => v.id === select.value);
+  if (!other) return;
+  const card = (v) => {
+    const rows = [
+      ['国家 / 地区', `${tCountry(v.c)} · ${tRegion(v.r)}`],
+      ['火山类型', tType(v.t)],
+      ['海拔', formatElevation(v.el)],
+      ['最近喷发', formatYear(v.y)],
+      ['活动证据', tEvidence(v.ev)]
+    ];
+    return `<article><h4>${esc(v.zh || v.n)}</h4><dl>${rows.map(([k, val]) => `<div><dt>${k}</dt><dd>${esc(val || '暂无数据')}</dd></div>`).join('')}</dl></article>`;
+  };
+  host.innerHTML = `<div class="terrain-compare-grid">${card(currentVolcano)}${card(other)}</div>`;
+}
+
+function openCompareTool() {
+  clearToolEntities();
+  const options = terrainList
+    .filter((v) => v.id !== currentVolcano?.id)
+    .slice(0, 160)
+    .map((v) => `<option value="${esc(v.id)}">${esc(v.zh || v.n)}</option>`)
+    .join('');
+  showToolPanel(`
+    <div class="terrain-tool-head"><div><h3>多火山对比</h3><p>不开启第二个 Cesium 场景，并排查看现有字段。</p></div></div>
+    <label class="terrain-compare-select">对比火山 <select data-compare-volcano>${options}</select></label>
+    <div data-role="compare-result"></div>`);
+  renderCompareCards();
+}
+
+function activateTool(name) {
+  if (!viewer || viewer.isDestroyed() || !currentVolcano) return;
+  if (activeTool === name) {
+    resetTools();
+    return;
+  }
+  activeTool = name;
+  document.querySelectorAll('[data-terrain-tool]').forEach((btn) => {
+    btn.classList.toggle('is-on', btn.dataset.terrainTool === name);
+  });
+  if (name === 'replay') renderReplayPanel();
+  else if (name === 'profile') openProfileTool();
+  else if (name === 'measure') openMeasureTool('distance');
+  else if (name === 'compare') openCompareTool();
+}
+
 /** 初始化地形查看器的 DOM 与按钮绑定 */
-export function setupTerrain({ container: containerEl, status, closeBtn, titleEl, subEl, info, onClose, onOpenVolcano }) {
+export function setupTerrain({ container: containerEl, list = [], status, closeBtn, titleEl, subEl, info, onClose, onOpenVolcano }) {
   container = containerEl;
   statusEl = status;
   infoEl = info;
+  terrainList = list;
+  toolPanel = document.getElementById('terrain-tool-panel');
 
   const modal = document.getElementById('terrain-modal');
 
   const close = () => {
     stopEruption();
+    resetTools();
     if (modal) modal.hidden = true;
     onClose?.();
   };
@@ -255,6 +529,40 @@ export function setupTerrain({ container: containerEl, status, closeBtn, titleEl
     });
   });
 
+  // 地形分析工具
+  modal?.querySelectorAll('[data-terrain-tool]').forEach((btn) => {
+    const key = btn.dataset.terrainTool;
+    if (TERRAIN_CONFIG.tools[key] === false) btn.hidden = true;
+    btn.addEventListener('click', () => activateTool(key));
+  });
+  toolPanel?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-replay-toggle]') && replayState) {
+      replayState.playing = !replayState.playing;
+      renderReplayPanel();
+      return;
+    }
+    const modeBtn = e.target.closest('[data-measure-mode]');
+    if (modeBtn) openMeasureTool(modeBtn.dataset.measureMode);
+  });
+  toolPanel?.addEventListener('change', (e) => {
+    if (e.target.matches('[data-compare-volcano]')) renderCompareCards();
+  });
+
+  let measureDown = null;
+  container?.addEventListener('pointerdown', (e) => {
+    if (activeTool === 'measure') measureDown = { x: e.clientX, y: e.clientY };
+  });
+  container?.addEventListener('click', (e) => {
+    if (activeTool !== 'measure' || !viewer || viewer.isDestroyed()) return;
+    if (measureDown && Math.hypot(e.clientX - measureDown.x, e.clientY - measureDown.y) > 6) {
+      measureDown = null;
+      return;
+    }
+    measureDown = null;
+    const rect = viewer.scene.canvas.getBoundingClientRect();
+    addMeasurePoint(new Cesium.Cartesian2(e.clientX - rect.left, e.clientY - rect.top));
+  });
+
   return {
     close,
     setTitle(title, sub) {
@@ -265,6 +573,7 @@ export function setupTerrain({ container: containerEl, status, closeBtn, titleEl
       if (!modal) return;
       modal.hidden = false;
       currentVolcano = volcano;
+      resetTools();
       setStatus('正在加载 3D 地形引擎…');
 
       try {
