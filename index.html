@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./cesium/Widgets/widgets.css" />
     <title>全球火山 · three.js 3D 地球</title>
     <meta
       name="description"
@@ -24,6 +25,7 @@
         </div>
         <div class="topbar-actions">
           <button id="btn-sidebar" class="btn btn-ghost only-mobile" type="button">火山列表</button>
+          <button id="btn-insights" class="btn btn-ghost" type="button">数据洞察</button>
           <button id="btn-video" class="btn btn-primary" type="button">火山影像</button>
         </div>
       </header>
@@ -66,6 +68,21 @@
 
       <section class="detail" id="detail" aria-hidden="true" aria-label="火山详情"></section>
 
+      <div class="timeline" id="timeline">
+        <button class="timeline-play" id="timeline-play" type="button" aria-label="播放时间轴">▶</button>
+        <div class="timeline-main">
+          <div class="timeline-top">
+            <span class="timeline-label">历史喷发时间轴</span>
+            <span class="timeline-year" id="timeline-year">2026</span>
+          </div>
+          <input type="range" id="timeline-range" min="1500" max="2026" value="2026" step="1" aria-label="喷发年份" />
+          <div class="timeline-ticks">
+            <span>1500</span><span>1700</span><span>1800</span><span>1900</span><span>2000</span><span>至今</span>
+          </div>
+        </div>
+        <button class="timeline-reset" id="timeline-reset" type="button" title="显示全部">全部</button>
+      </div>
+
       <div class="controls" id="controls">
         <button class="chip is-on" id="toggle-rotate" type="button" aria-pressed="true">自动旋转</button>
         <button class="chip" id="toggle-plates" type="button" aria-pressed="false">板块边界</button>
@@ -94,6 +111,54 @@
               <p class="note" id="video-credit"></p>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div class="data-modal" id="data-modal" hidden>
+        <div class="data-dialog" role="dialog" aria-modal="true" aria-label="数据洞察">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">DATA INSIGHTS</span>
+              <h2>全球火山数据洞察</h2>
+              <p>基于史密森尼全球火山计划（GVP）的 1209 座火山数据</p>
+            </div>
+            <button class="icon-btn" id="data-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="data-body" id="data-body"></div>
+        </div>
+      </div>
+
+      <div class="terrain-modal" id="terrain-modal" hidden>
+        <div class="terrain-dialog" role="dialog" aria-modal="true" aria-label="3D 火山地形">
+          <header class="terrain-head">
+            <div class="terrain-heading">
+              <span class="terrain-badge">3D 地形</span>
+              <h2 id="terrain-title">火山地形</h2>
+              <p id="terrain-sub"></p>
+            </div>
+            <button class="icon-btn" id="terrain-close" type="button" aria-label="关闭地形">×</button>
+          </header>
+          <div class="terrain-stage">
+            <div id="terrain-container"></div>
+            <div class="terrain-status" id="terrain-status">正在加载 3D 地形引擎…</div>
+            <div class="terrain-info" id="terrain-info"></div>
+          </div>
+          <footer class="terrain-foot">
+            <div class="terrain-tools">
+              <div class="terrain-view-btns" aria-label="视角预设">
+                <button type="button" data-terrain-view="overview">全景</button>
+                <button type="button" data-terrain-view="side">侧视</button>
+                <button type="button" data-terrain-view="top">俯视</button>
+              </div>
+              <div class="terrain-nav-btns" aria-label="切换火山">
+                <button type="button" data-terrain-nav="prev" title="上一座">‹ 上一座</button>
+                <button type="button" data-terrain-nav="next" title="下一座">下一座 ›</button>
+              </div>
+              <button type="button" class="terrain-shot" data-terrain-shot aria-label="保存截图">截图保存</button>
+            </div>
+            <span class="terrain-hint">左键旋转 · 右键倾斜 · 滚轮缩放</span>
+            <span class="terrain-credit">影像 © Esri · 地形 © Esri / Cesium Ion</span>
+          </footer>
         </div>
       </div>
 

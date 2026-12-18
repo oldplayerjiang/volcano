@@ -1,5 +1,10 @@
 node_modules
 dist
+dist-*
 *.log
 shot-*.png
 media/videos/*.webm
+public/cesium/
+.codebuddy/
+vite.config.js.timestamp-*.mjs
+$null

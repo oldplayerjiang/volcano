@@ -5,6 +5,9 @@ import { activityClass } from './i18n.js';
 const MARKER_RADIUS = 1.004;
 const CLASS_SIZE = { recent: 11, c20: 9.5, historic: 8.5, holocene: 7.5 };
 
+const _pickVec = new THREE.Vector3();
+const _screenVec = new THREE.Vector3();
+
 const MARKER_VERTEX = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
@@ -239,16 +242,35 @@ export class VolcanoLayer {
     this.plumeSmoke = new THREE.Color(0xb9c2cc);
   }
 
-  /** 按条件筛选显示的火山 */
-  setFilter(predicate) {
+  /** 合并所有过滤条件后刷新可见性 */
+  _applyVisibility() {
     const attr = this.points.geometry.getAttribute('aVisible');
+    const filter = this._filterPredicate;
+    const year = this._timeYear;
     for (let i = 0; i < this.list.length; i++) {
-      const show = predicate ? (predicate(this.list[i]) ? 1 : 0) : 1;
+      const v = this.list[i];
+      let show = filter ? (filter(v) ? 1 : 0) : 1;
+      // 时间轴：只显示在该年份及之前有过喷发活动的火山；无年份数据者始终显示
+      if (show && year != null && typeof v.y === 'number') {
+        show = v.y <= year ? 1 : 0;
+      }
       this.visible[i] = show;
       attr.array[i] = show;
     }
     attr.needsUpdate = true;
     if (this.selectedIndex >= 0 && !this.visible[this.selectedIndex]) this.setSelected(-1);
+  }
+
+  /** 按条件筛选显示的火山（国家/活动等） */
+  setFilter(predicate) {
+    this._filterPredicate = predicate || null;
+    this._applyVisibility();
+  }
+
+  /** 时间轴年份过滤：null 表示关闭时间轴（显示全部） */
+  setTimeYear(year) {
+    this._timeYear = year;
+    this._applyVisibility();
   }
 
   /** 屏幕空间拾取：返回距离点击位置最近的可见火山索引，没有则为 -1 */
@@ -258,7 +280,7 @@ export class VolcanoLayer {
     const y = clientY - rect.top;
     const cam = this.globe.camera.position;
     const s = { x: 0, y: 0 };
-    const v = new THREE.Vector3();
+    const v = _pickVec;
     let best = -1;
     let bestD = radius * radius;
     for (let i = 0; i < this.positions.length; i++) {
@@ -323,7 +345,7 @@ export class VolcanoLayer {
     if (index < 0) return false;
     const p = this.positions[index];
     const cam = this.globe.camera.position;
-    if (p.dot(new THREE.Vector3().copy(cam).sub(p)) <= 0) return false;
+    if (p.dot(_screenVec.copy(cam).sub(p)) <= 0) return false;
     return this.globe.toScreen(p, out);
   }
 

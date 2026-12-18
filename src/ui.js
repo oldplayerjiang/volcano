@@ -14,6 +14,7 @@ import {
   translateTectonic
 } from './i18n.js';
 import { amapUrl } from './coords.js';
+import { platformLinks, satelliteLinks, curatedLinks } from './links.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -49,13 +50,17 @@ export class UI {
    * @param {(v: object) => void} options.onLocate
    * @param {() => void} options.onLayoutChange
    * @param {() => Promise<object>} [options.loadSummaries]
+   * @param {(v: object) => void} [options.onTerrain]
+   * @param {() => void} [options.onTerrainClose]
    */
-  constructor({ list, detailsPromise, onSelect, onClose, onLocate, onLayoutChange, loadSummaries }) {
+  constructor({ list, detailsPromise, onSelect, onClose, onLocate, onLayoutChange, loadSummaries, onTerrain, onTerrainClose }) {
     this.list = list;
     this.onSelect = onSelect;
     this.onClose = onClose;
     this.onLocate = onLocate;
     this.onLayoutChange = onLayoutChange;
+    this.onTerrain = onTerrain || null;
+    this.onTerrainClose = onTerrainClose || null;
     this.loadSummaries = loadSummaries || null;
     this.detailsPromise = detailsPromise || Promise.resolve({});
     this.details = null;
@@ -95,6 +100,8 @@ export class UI {
       stats: document.getElementById('stats'),
       rotate: document.getElementById('toggle-rotate'),
       modal: document.getElementById('video-modal'),
+      dataModal: document.getElementById('data-modal'),
+      dataBody: document.getElementById('data-body'),
       player: document.getElementById('video-player'),
       videoEmpty: document.getElementById('video-empty'),
       videoTabs: document.getElementById('video-tabs'),
@@ -119,9 +126,11 @@ export class UI {
   _bind() {
     const { el } = this;
 
+    let searchTimer = 0;
     el.search.addEventListener('input', () => {
       this.query = el.search.value;
-      this.renderList();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => this.renderList(), 120);
     });
 
     for (const tab of el.tabs) {
@@ -171,6 +180,14 @@ export class UI {
         const v = this.list.find((x) => x.id === this.selectedId);
         if (v) this.onLocate(v);
       }
+      if (e.target.closest('[data-action="terrain"]')) {
+        const v = this.list.find((x) => x.id === this.selectedId);
+        if (v) this.onTerrain?.(v);
+      }
+      if (e.target.closest('[data-action="copy-link"]')) {
+        const btn = e.target.closest('[data-action="copy-link"]');
+        this._copyShareLink(btn);
+      }
     });
 
     el.detail.addEventListener(
@@ -205,6 +222,11 @@ export class UI {
 
     document.getElementById('btn-video').addEventListener('click', () => this.openVideoModal());
     document.getElementById('video-close').addEventListener('click', () => this.closeVideoModal());
+    document.getElementById('btn-insights').addEventListener('click', () => this.openDataModal());
+    document.getElementById('data-close').addEventListener('click', () => { el.dataModal.hidden = true; });
+    el.dataModal.addEventListener('click', (e) => {
+      if (e.target === el.dataModal) el.dataModal.hidden = true;
+    });
     el.modal.addEventListener('click', (e) => {
       if (e.target === el.modal) this.closeVideoModal();
     });
@@ -231,9 +253,30 @@ export class UI {
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      if (!el.modal.hidden) this.closeVideoModal();
-      else if (this.detailOpen) this.onClose();
+      if (e.key === 'Escape') {
+        const terrainModal = document.getElementById('terrain-modal');
+        if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
+        else if (!el.dataModal.hidden) el.dataModal.hidden = true;
+        else if (!el.modal.hidden) this.closeVideoModal();
+        else if (this.detailOpen) this.onClose();
+        return;
+      }
+      // 弹窗打开时把 Tab 焦点限制在弹窗内
+      if (e.key === 'Tab' && !el.modal.hidden) {
+        const focusables = [...el.modal.querySelectorAll(
+          'button, video[controls], a[href], [tabindex]:not([tabindex="-1"])'
+        )].filter((node) => !node.disabled && node.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     });
   }
 
@@ -243,8 +286,33 @@ export class UI {
     ).join('');
   }
 
+  /** 设置统计文字，数字带滚动入场动画 */
   setStats(text) {
-    this.el.stats.textContent = text;
+    const el = this.el.stats;
+    // 拆出数字与文字，逐帧插值让数字滚动到目标值
+    const parts = String(text).split(/(\d+)/);
+    const numbers = parts.filter((p) => /^\d+$/.test(p)).map(Number);
+    if (!numbers.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.textContent = text;
+      return;
+    }
+    const start = performance.now();
+    const dur = 1100;
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+    const frame = (now) => {
+      const t = Math.min((now - start) / dur, 1);
+      const e = ease(t);
+      let idx = 0;
+      el.innerHTML = parts.map((p) => {
+        if (/^\d+$/.test(p)) {
+          const target = numbers[idx++];
+          return `<b class="stat-num">${Math.round(target * e)}</b>`;
+        }
+        return p;
+      }).join('');
+      if (t < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   }
 
   setAutoRotate(on) {
@@ -387,11 +455,14 @@ export class UI {
         <div data-slot="photo"></div>
         <div class="actions">
           <button class="btn btn-primary" type="button" data-action="locate">定位到此处</button>
+          <button class="btn btn-terrain" type="button" data-action="terrain">看 3D 地形</button>
+          <button class="btn btn-ghost" type="button" data-action="copy-link">复制链接</button>
           <a class="btn btn-ghost" href="${amap}" target="_blank" rel="noopener noreferrer">高德地图</a>
           <a class="btn btn-ghost" href="${osm}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
           <a class="btn btn-ghost" href="${gmaps}" target="_blank" rel="noopener noreferrer">Google 地图</a>
           <a class="btn btn-ghost" href="${gvp}" target="_blank" rel="noopener noreferrer">GVP 页面</a>
         </div>
+        ${this._chinaLinksHtml(v)}
         <dl class="facts">
           ${facts
             .map(([k, val, wide]) => `<div${wide ? ' class="wide"' : ''}><dt>${k}</dt><dd>${esc(val)}</dd></div>`)
@@ -404,6 +475,165 @@ export class UI {
           数据来源：史密森尼全球火山计划（GVP）全新世火山数据库。标记颜色表示最近一次喷发的时间：<span style="color:${cls.color}">${cls.label}</span>。
         </p>
       </div>`;
+  }
+
+  /** 打开数据洞察弹窗（首次打开时生成图表） */
+  openDataModal() {
+    const el = this.el;
+    if (!el.dataBody.dataset.ready) {
+      el.dataBody.innerHTML = this._buildDataCharts();
+      el.dataBody.dataset.ready = '1';
+    }
+    el.dataModal.hidden = false;
+    document.getElementById('data-close').focus();
+  }
+
+  /** 生成统计图表 HTML：年代分布 / 类型占比 / 地区分布 */
+  _buildDataCharts() {
+    const list = this.list;
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+    // 1) 年代分布（近现代 1800+）
+    const decades = {};
+    list.forEach((v) => {
+      if (typeof v.y !== 'number' || v.y < 1800) return;
+      const d = Math.floor(v.y / 10) * 10;
+      decades[d] = (decades[d] || 0) + 1;
+    });
+    const decEntries = Object.entries(decades).map(([y, n]) => [Number(y), n]).sort((a, b) => a[0] - b[0]);
+    const decMax = Math.max(1, ...decEntries.map((e) => e[1]));
+
+    // 2) 类型占比（合并归一）
+    const typeRaw = {};
+    list.forEach((v) => {
+      let t = v.t || '未知';
+      if (/^Stratovolcano/.test(t)) t = '成层火山';
+      else if (/^Shield/.test(t)) t = '盾状火山';
+      else if (/^Caldera/.test(t)) t = '破火山口';
+      else if (/^Complex|^Compound/.test(t)) t = '复合火山';
+      else if (/volcanic field/i.test(t)) t = '火山区';
+      else if (/Lava dome/.test(t)) t = '熔岩穹丘';
+      else if (/Cone|cone/.test(t)) t = '火山锥';
+      else if (/Fissure|Crater|Maar/.test(t)) t = '裂隙/火口';
+      else if (t === '未知' || t === 'null') t = '其他/不明';
+      else t = '其他';
+      typeRaw[t] = (typeRaw[t] || 0) + 1;
+    });
+    const typeEntries = Object.entries(typeRaw).sort((a, b) => b[1] - a[1]);
+    const typeTotal = list.length;
+    const palette = ['#ff6a3d', '#ffb37a', '#ff8f5e', '#5b8fff', '#8fc0ff', '#c9a24b', '#7f8a9c', '#9aa8bd'];
+
+    // 环形图
+    let acc = 0;
+    const R = 54, C = 2 * Math.PI * R;
+    const donutSegments = typeEntries.map(([, n], i) => {
+      const frac = n / typeTotal;
+      const dash = `${frac * C} ${C - frac * C}`;
+      const offset = -acc * C;
+      acc += frac;
+      return `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${palette[i % palette.length]}" stroke-width="16" stroke-dasharray="${dash}" stroke-dashoffset="${offset}" transform="rotate(-90 70 70)"><title>${n} 座</title></circle>`;
+    }).join('');
+
+    // 3) 地区分布 Top 6
+    const regionRaw = {};
+    list.forEach((v) => { if (v.r) regionRaw[v.r] = (regionRaw[v.r] || 0) + 1; });
+    const regionEntries = Object.entries(regionRaw).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const regionShort = (s) => {
+      const zh = tRegion(s);
+      return zh.replace(/火山地区?$/i, '').replace(/火山群$/, '');
+    };
+    const regionMax = Math.max(1, ...regionEntries.map((e) => e[1]));
+
+    return `
+      <div class="data-grid">
+        <section class="data-card data-card-wide">
+          <h3>近现代喷发活动 <small>1800 年至今，按十年统计</small></h3>
+          <div class="bar-chart">
+            ${decEntries.map(([y, n]) => `
+              <div class="bar-item" title="${y}s：${n} 座">
+                <div class="bar-track"><div class="bar-fill" style="height:${Math.max(4, (n / decMax) * 100)}%"></div></div>
+                <span class="bar-label">${String(y).slice(2)}</span>
+              </div>`).join('')}
+          </div>
+        </section>
+        <section class="data-card">
+          <h3>火山类型占比</h3>
+          <div class="donut-wrap">
+            <svg viewBox="0 0 140 140" class="donut" aria-label="火山类型占比环形图">
+              ${donutSegments}
+              <text x="70" y="66" text-anchor="middle" class="donut-num">${typeTotal}</text>
+              <text x="70" y="84" text-anchor="middle" class="donut-cap">座火山</text>
+            </svg>
+            <ul class="donut-legend">
+              ${typeEntries.map(([t, n], i) => `<li><i style="background:${palette[i % palette.length]}"></i><span>${esc(t)}</span><b>${n}</b></li>`).join('')}
+            </ul>
+          </div>
+        </section>
+        <section class="data-card">
+          <h3>主要火山分布区</h3>
+          <div class="region-chart">
+            ${regionEntries.map(([r, n]) => `
+              <div class="region-row">
+                <span class="region-name" title="${esc(r)}">${esc(regionShort(r))}</span>
+                <div class="region-track"><div class="region-fill" style="width:${(n / regionMax) * 100}%"></div></div>
+                <b>${n}</b>
+              </div>`).join('')}
+          </div>
+        </section>
+      </div>`;
+  }
+
+  /** 复制当前火山深链到剪贴板，带降级方案与按钮反馈 */
+  async _copyShareLink(btn) {
+    const url = location.href;
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        ok = true;
+      }
+    } catch { /* 降级到 execCommand */ }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch { ok = false; }
+    }
+    const original = btn.textContent;
+    btn.textContent = ok ? '已复制 ✓' : '复制失败';
+    btn.classList.toggle('is-copied', ok);
+    clearTimeout(this._copyTimer);
+    this._copyTimer = setTimeout(() => {
+      btn.textContent = original;
+      btn.classList.remove('is-copied');
+    }, 1600);
+  }
+
+  /** 生成国内平台搜索、卫星图与精选直链区块 */
+  _chinaLinksHtml(v) {
+    const groups = [
+      { title: '图片 / 视频 / 百科', links: platformLinks(v) },
+      { title: '卫星影像', links: satelliteLinks(v) },
+      { title: '精选资料', links: curatedLinks(v) }
+    ].filter((g) => g.links.length);
+
+    return `
+      <section class="block china-links">
+        <h3>在国内查看更多</h3>
+        ${groups.map((g) => `
+          <div class="link-group">
+            <p class="link-group-title">${esc(g.title)}</p>
+            <div class="link-row">
+              ${g.links.map((l) => `<a class="link-chip" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a>`).join('')}
+            </div>
+          </div>`).join('')}
+      </section>`;
   }
 
   _fillDetail(v, d) {
@@ -540,13 +770,19 @@ export class UI {
   }
 
   openVideoModal(clip) {
+    this._returnFocus = document.activeElement;
     this.el.modal.hidden = false;
     this._playClip(clip || this.currentClip || this.clips[0] || null);
+    document.getElementById('video-close').focus();
   }
 
   closeVideoModal() {
     this.el.player.pause();
     this.el.modal.hidden = true;
+    if (this._returnFocus && typeof this._returnFocus.focus === 'function') {
+      this._returnFocus.focus();
+    }
+    this._returnFocus = null;
   }
 
   _playClip(clip) {
@@ -594,7 +830,10 @@ export class UI {
 
   showTooltip(v, x, y) {
     const t = this.el.tooltip;
-    t.innerHTML = `${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}<small>${esc(tCountry(v.c))}</small>`;
+    if (this._tooltipId !== v.id) {
+      this._tooltipId = v.id;
+      t.innerHTML = `${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}<small>${esc(tCountry(v.c))}</small>`;
+    }
     t.style.left = `${x}px`;
     t.style.top = `${y}px`;
     t.hidden = false;
@@ -602,6 +841,7 @@ export class UI {
 
   hideTooltip() {
     this.el.tooltip.hidden = true;
+    this._tooltipId = null;
   }
 
   updateLabel(pos, visible) {

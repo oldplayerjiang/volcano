@@ -1,0 +1,388 @@
+import { TERRAIN_CONFIG } from './terrain-config.js';
+
+const BASE = import.meta.env.BASE_URL;
+
+let Cesium = null;
+let viewer = null;
+let container = null;
+let statusEl = null;
+let loadingPromise = null;
+let currentMarker = null;
+let currentVolcano = null;
+let shockInterval = null;
+let eruptionEntities = [];
+let eruptionListeners = [];
+let infoEl = null;
+
+/** 首次打开时动态加载 Cesium，避免进入首屏包体 */
+async function ensureCesium() {
+  if (Cesium) return Cesium;
+  if (loadingPromise) return loadingPromise;
+  loadingPromise = (async () => {
+    window.CESIUM_BASE_URL = `${BASE}cesium/`;
+    Cesium = await import('cesium');
+    if (TERRAIN_CONFIG.ionToken) {
+      Cesium.Ion.defaultAccessToken = TERRAIN_CONFIG.ionToken;
+    }
+    return Cesium;
+  })();
+  try {
+    return await loadingPromise;
+  } catch (err) {
+    loadingPromise = null;
+    throw err;
+  }
+}
+
+function setStatus(text) {
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.classList.toggle('is-done', !text);
+}
+
+/** 生成柔和圆点贴图（烟/火各一张），供 billboard 粒子复用 */
+function makeParticleImage(inner, outer) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, inner);
+  g.addColorStop(0.4, outer);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return canvas.toDataURL('image/png');
+}
+
+/** 清理上一次的喷发粒子、实体、回调与定时器 */
+function stopEruption() {
+  if (viewer && !viewer.isDestroyed()) {
+    for (const e of eruptionEntities) viewer.entities.remove(e);
+    for (const l of eruptionListeners) viewer.scene.preUpdate.removeEventListener(l);
+  }
+  eruptionEntities = [];
+  eruptionListeners = [];
+  if (shockInterval) {
+    clearInterval(shockInterval);
+    shockInterval = null;
+  }
+}
+
+/** 在火山口播放喷发特效：billboard 火光/烟柱/灰云 + 地面冲击波环（JS 驱动，兼容所有 WebGL 环境） */
+function startEruption(volcano) {
+  stopEruption();
+  if (!viewer || viewer.isDestroyed()) return;
+
+  const cfg = TERRAIN_CONFIG.eruption;
+  const summit = volcano.el != null ? volcano.el : 800;
+  const scene = viewer.scene;
+  const lon = volcano.lo;
+  const lat = volcano.la;
+  const start = Cesium.JulianDate.now();
+  const fireImg = makeParticleImage('rgba(255,240,180,1)', 'rgba(255,120,40,0.85)');
+  const smokeImg = makeParticleImage('rgba(150,140,130,0.95)', 'rgba(110,110,115,0.5)');
+
+  // 用 billboard 模拟上升粒子：每个粒子有独立生命周期，位置随时间计算
+  const makeBillboard = (image, color, size) => viewer.entities.add({
+    position: Cesium.Cartesian3.fromDegrees(lon, lat, summit),
+    billboard: {
+      image,
+      color: Cesium.Color.fromCssColorString(color),
+      width: size,
+      height: size,
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      scale: 1
+    }
+  });
+
+  const PARTICLES = 46;
+  const smokeParts = [];
+  const fireParts = [];
+  for (let i = 0; i < PARTICLES; i++) {
+    const fire = i < 14;
+    const part = {
+      entity: makeBillboard(fire ? fireImg : smokeImg, fire ? '#ffd27a' : '#8c8f96', fire ? 26 : 40),
+      offset: Math.random(),
+      angle: Math.random() * Math.PI * 2,
+      radial: 0.3 + Math.random() * 0.9,
+      life: fire ? cfg.fireLifetime * (0.8 + Math.random() * 0.4) : cfg.smokeLifetime * (0.8 + Math.random() * 0.4),
+      speed: fire ? 150 : cfg.plumeHeight / cfg.smokeLifetime * (0.8 + Math.random() * 0.5),
+      fire
+    };
+    (fire ? fireParts : smokeParts).push(part);
+    eruptionEntities.push(part.entity);
+    if (fire) eruptionEntities.push(part.entity);
+  }
+
+  // 每帧更新粒子位置、大小与透明度
+  const tick = () => {
+    if (viewer.isDestroyed()) return;
+    const now = Cesium.JulianDate.now();
+    const time = Cesium.JulianDate.secondsDifference(now, start);
+    for (const part of [...fireParts, ...smokeParts]) {
+      const k = ((time / part.life) + part.offset) % 1;
+      const h = part.speed * part.life * k;
+      const spread = (part.fire ? 30 : 90) * k * part.radial;
+      const east = Math.cos(part.angle) * spread + h * 0.12;
+      const north = Math.sin(part.angle) * spread;
+      // 用局部 ENU 偏移换算到世界坐标
+      const pos = Cesium.Cartesian3.fromDegrees(lon, lat, summit);
+      const enu = Cesium.Transforms.eastNorthUpToFixedFrame(pos);
+      const offset = new Cesium.Cartesian3(east, north, h);
+      const world = Cesium.Matrix4.multiplyByPoint(enu, offset, new Cesium.Cartesian3());
+      part.entity.position = world;
+      const size = (part.fire ? 26 : 40) * (0.6 + k * (part.fire ? 0.6 : 2.2));
+      part.entity.billboard.width = size;
+      part.entity.billboard.height = size;
+      const alpha = part.fire
+        ? Math.min(1, k * 8) * (1 - k)
+        : Math.min(1, k * 6) * Math.pow(1 - k, 1.2) * 0.85;
+      part.entity.billboard.color = Cesium.Color.fromCssColorString(part.fire ? '#ffd27a' : '#9aa0a8').withAlpha(alpha);
+    }
+  };
+  const listener = scene.preUpdate.addEventListener(tick);
+  eruptionListeners.push(listener);
+
+  // 地面冲击波：周期性生成快速扩张并淡出的光环
+  const spawnShock = () => {
+    if (viewer.isDestroyed()) return;
+    const shockStart = Cesium.JulianDate.now();
+    const entity = viewer.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(lon, lat, summit + 6),
+      ellipse: {
+        semiMinorAxis: 40,
+        semiMajorAxis: 40,
+        material: Cesium.Color.fromCssColorString('#ffb066').withAlpha(0.75),
+        outline: true,
+        outlineColor: Cesium.Color.fromCssColorString('#ff7a3d').withAlpha(0.9)
+      }
+    });
+    eruptionEntities.push(entity);
+    const shockTick = () => {
+      if (viewer.isDestroyed()) return;
+      const elapsed = Cesium.JulianDate.secondsDifference(Cesium.JulianDate.now(), shockStart);
+      const t = elapsed / 1.8;
+      if (t >= 1) return;
+      const s = 40 + t * 1200;
+      entity.ellipse.semiMinorAxis = s;
+      entity.ellipse.semiMajorAxis = s;
+      entity.ellipse.material = Cesium.Color.fromCssColorString('#ffb066').withAlpha(0.75 * (1 - t));
+    };
+    const l = scene.preUpdate.addEventListener(shockTick);
+    eruptionListeners.push(l);
+    setTimeout(() => {
+      if (!viewer.isDestroyed()) viewer.entities.remove(entity);
+      scene.preUpdate.removeEventListener(l);
+    }, 1900);
+  };
+  spawnShock();
+  shockInterval = setInterval(spawnShock, cfg.shockEvery * 1000);
+}
+
+/** 信息卡片：复用 volcano 基础字段，无额外网络请求 */
+function renderInfo(volcano) {
+  if (!infoEl) return;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const type = volcano.t ? esc(volcano.t) : '—';
+  const elev = volcano.el != null ? `${Math.round(volcano.el)} m` : '—';
+  const last = volcano.y ? `${volcano.y} · ${esc(volcano.ev || '')}`.trim(' ·') : (volcano.ev ? esc(volcano.ev) : '—');
+  infoEl.innerHTML = `
+    <div class="terrain-info-title">火山信息</div>
+    <dl>
+      <div><dt>名称</dt><dd>${esc(volcano.zh || volcano.n)}</dd></div>
+      <div><dt>类型</dt><dd>${type}</dd></div>
+      <div><dt>海拔</dt><dd>${elev}</dd></div>
+      <div><dt>最近活动</dt><dd>${last}</dd></div>
+      <div><dt>坐标</dt><dd>${volcano.la.toFixed(3)}°, ${volcano.lo.toFixed(3)}°</dd></div>
+    </dl>`;
+}
+
+/** 初始化地形查看器的 DOM 与按钮绑定 */
+export function setupTerrain({ container: containerEl, status, closeBtn, titleEl, subEl, info, onClose, onOpenVolcano }) {
+  container = containerEl;
+  statusEl = status;
+  infoEl = info;
+
+  const modal = document.getElementById('terrain-modal');
+
+  const close = () => {
+    stopEruption();
+    if (modal) modal.hidden = true;
+    onClose?.();
+  };
+  if (closeBtn) closeBtn.addEventListener('click', close);
+
+  // 视角预设按钮
+  modal?.querySelectorAll('[data-terrain-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!viewer || !currentVolcano) return;
+      const preset = TERRAIN_CONFIG.viewPresets[btn.dataset.terrainView];
+      if (!preset) return;
+      const summit = currentVolcano.el != null ? currentVolcano.el : 800;
+      const target = Cesium.Cartesian3.fromDegrees(currentVolcano.lo, currentVolcano.la, summit + 200);
+      viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(target, preset.range), {
+        offset: new Cesium.HeadingPitchRange(
+          Cesium.Math.toRadians(preset.heading || 0),
+          Cesium.Math.toRadians(preset.pitch),
+          preset.range
+        ),
+        duration: 1.4
+      });
+    });
+  });
+
+  // 截图保存按钮
+  modal?.querySelectorAll('[data-terrain-shot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!viewer || viewer.isDestroyed()) return;
+      try {
+        viewer.render();
+        const url = viewer.scene.canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${(currentVolcano?.zh || currentVolcano?.n || 'volcano').replace(/[^\w\u4e00-\u9fa5-]/g, '_')}-terrain.png`;
+        a.click();
+      } catch (err) {
+        console.error('截图失败：', err);
+      }
+    });
+  });
+
+  // 弹窗内切换上一座/下一座火山
+  modal?.querySelectorAll('[data-terrain-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      onOpenVolcano?.(btn.dataset.terrainNav);
+    });
+  });
+
+  return {
+    close,
+    setTitle(title, sub) {
+      if (titleEl) titleEl.textContent = title;
+      if (subEl) subEl.textContent = sub || '';
+    },
+    async open(volcano) {
+      if (!modal) return;
+      modal.hidden = false;
+      currentVolcano = volcano;
+      setStatus('正在加载 3D 地形引擎…');
+
+      try {
+        await ensureCesium();
+      } catch (err) {
+        setStatus('地形引擎加载失败，请检查网络后重试。');
+        console.error('Cesium 加载失败：', err);
+        return;
+      }
+
+      if (!viewer) {
+        try {
+          viewer = new Cesium.Viewer(container, {
+            animation: false,
+            timeline: false,
+            baseLayerPicker: false,
+            geocoder: false,
+            homeButton: false,
+            sceneModePicker: false,
+            navigationHelpButton: false,
+            fullscreenButton: false,
+            infoBox: false,
+            selectionIndicator: false,
+            baseLayer: false,
+            terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+            contextOptions: { webgl: { alpha: true, preserveDrawingBuffer: true } }
+          });
+          const ctl = viewer.scene.screenSpaceCameraController;
+          ctl.minimumZoomDistance = 300;
+          // 右键上下拖动改变俯仰角（Google Earth 风格），左键旋转、滚轮缩放保持默认
+          ctl.tiltEventTypes = [Cesium.CameraEventType.RIGHT_DRAG];
+          ctl.zoomEventTypes = [Cesium.CameraEventType.MIDDLE_DRAG, Cesium.CameraEventType.WHEEL, Cesium.CameraEventType.PINCH];
+          viewer.scene.globe.enableLighting = true;
+          if (import.meta.env.DEV) window.__terrainViewer = viewer;
+        } catch (err) {
+          setStatus('无法初始化 3D 场景（浏览器可能不支持 WebGL）。');
+          console.error('Cesium Viewer 初始化失败：', err);
+          return;
+        }
+
+        try {
+          const imagery = new Cesium.UrlTemplateImageryProvider({
+            url: `${TERRAIN_CONFIG.imageryUrl}{z}/{y}/{x}`,
+            credit: TERRAIN_CONFIG.imageryCredit,
+            maximumLevel: 18
+          });
+          viewer.imageryLayers.addImageryProvider(imagery);
+        } catch (err) {
+          console.warn('影像底图加载失败：', err);
+        }
+
+        setStatus('正在加载地形高程…');
+        try {
+          let provider = null;
+          if (TERRAIN_CONFIG.preferIon && TERRAIN_CONFIG.ionToken) {
+            provider = await Cesium.CesiumTerrainProvider.fromIonAssetId(TERRAIN_CONFIG.ionTerrainAssetId);
+          } else {
+            provider = await Cesium.ArcGISTiledElevationTerrainProvider.fromUrl(TERRAIN_CONFIG.arcgisTerrainUrl);
+          }
+          viewer.terrainProvider = provider;
+        } catch (err) {
+          console.warn('地形服务加载失败，将使用平地影像底图：', err);
+          setStatus('地形服务暂不可用，已显示卫星影像（无起伏）。');
+        }
+      }
+
+      // 抑制右键菜单，避免右键倾斜时弹出系统菜单
+      if (!container.dataset.ctxBound) {
+        container.addEventListener('contextmenu', (e) => e.preventDefault());
+        container.dataset.ctxBound = '1';
+      }
+
+      this.setTitle(volcano.zh || volcano.n, `${volcano.n} · ${volcano.la.toFixed(3)}°, ${volcano.lo.toFixed(3)}°`);
+      renderInfo(volcano);
+
+      if (currentMarker) viewer.entities.remove(currentMarker);
+      currentMarker = viewer.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(volcano.lo, volcano.la),
+        point: {
+          pixelSize: 14,
+          color: Cesium.Color.fromCssColorString('#ff6a3d'),
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 3,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        },
+        label: {
+          text: volcano.zh || volcano.n,
+          font: '600 14px "PingFang SC", "Microsoft YaHei", sans-serif',
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          outlineWidth: 3,
+          outlineColor: Cesium.Color.fromCssColorString('#03060c'),
+          fillColor: Cesium.Color.WHITE,
+          pixelOffset: new Cesium.Cartesian2(0, -28),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        }
+      });
+
+      setStatus('');
+      // 瞄准点放在火山口上方的烟柱中段，相机从斜上方环绕，确保山顶与喷发都在视野内
+      const summit = volcano.el != null ? volcano.el : 800;
+      const target = Cesium.Cartesian3.fromDegrees(
+        volcano.lo,
+        volcano.la,
+        summit + TERRAIN_CONFIG.eruption.plumeHeight * 0.45
+      );
+      viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(target, TERRAIN_CONFIG.flyRange), {
+        offset: new Cesium.HeadingPitchRange(
+          Cesium.Math.toRadians(25),
+          Cesium.Math.toRadians(-28),
+          TERRAIN_CONFIG.flyRange
+        ),
+        duration: 2.2
+      });
+
+      // 飞抵后播放喷发特效
+      setTimeout(() => startEruption(volcano), 1200);
+
+      requestAnimationFrame(() => viewer?.resize());
+    }
+  };
+}

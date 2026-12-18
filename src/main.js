@@ -3,6 +3,7 @@ import './style.css';
 import { Globe } from './globe.js';
 import { VolcanoLayer } from './volcanoLayer.js';
 import { UI } from './ui.js';
+import { setupTerrain } from './terrain.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -12,9 +13,16 @@ const loadingEl = document.getElementById('loading');
 let ui = null;
 let globeReady = false;
 let dataReady = false;
+let loadingFallbackTimer = 0;
 
 function hideLoading() {
-  if (globeReady && dataReady) loadingEl.classList.add('is-hidden');
+  if (globeReady && dataReady) {
+    loadingEl.classList.add('is-hidden');
+    if (loadingFallbackTimer) {
+      clearTimeout(loadingFallbackTimer);
+      loadingFallbackTimer = 0;
+    }
+  }
 }
 
 function showFatal(message) {
@@ -22,10 +30,28 @@ function showFatal(message) {
   loadingEl.querySelector('.loading-ring').style.display = 'none';
 }
 
-async function fetchJson(path) {
-  const res = await fetch(`${BASE}${path}`);
-  if (!res.ok) throw new Error(`${path} 加载失败（${res.status}）`);
-  return res.json();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 带超时与有限重试的 JSON 请求：弱网下自动恢复，失败信息保持原有中文格式 */
+async function fetchJson(path, { timeout = 8000, retries = 1 } = {}) {
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const res = await fetch(`${BASE}${path}`, { signal: controller.signal });
+      if (!res.ok) throw new Error(`${path} 加载失败（${res.status}）`);
+      return await res.json();
+    } catch (err) {
+      lastError = err.name === 'AbortError'
+        ? new Error(`${path} 加载超时`)
+        : err;
+      if (attempt < retries) await sleep(300);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
 }
 
 const globe = new Globe(canvas, {
@@ -43,8 +69,8 @@ const globe = new Globe(canvas, {
   }
 });
 
-// 贴图加载异常时的兜底，避免遮罩一直不消失
-setTimeout(() => {
+// 贴图加载异常时的兜底，避免遮罩一直不消失（加载成功后由 hideLoading 清除）
+loadingFallbackTimer = setTimeout(() => {
   globeReady = true;
   hideLoading();
 }, 15000);
@@ -107,6 +133,22 @@ async function start() {
     history.replaceState(null, '', `#v=${v.id}`);
   }
 
+  const terrain = setupTerrain({
+    container: document.getElementById('terrain-container'),
+    status: document.getElementById('terrain-status'),
+    closeBtn: document.getElementById('terrain-close'),
+    titleEl: document.getElementById('terrain-title'),
+    subEl: document.getElementById('terrain-sub'),
+    info: document.getElementById('terrain-info'),
+    onOpenVolcano(dir) {
+      const cur = layer.selectedIndex;
+      if (cur < 0) return;
+      const next = (cur + (dir === 'next' ? 1 : -1) + list.length) % list.length;
+      select(list[next]);
+      terrain.open(list[next]);
+    }
+  });
+
   ui = new UI({
     list,
     detailsPromise: Promise.resolve(details),
@@ -114,6 +156,8 @@ async function start() {
     onSelect: select,
     onClose: () => select(null),
     onLocate: (v) => globe.flyTo(v.la, v.lo),
+    onTerrain: (v) => terrain.open(v),
+    onTerrainClose: () => terrain.close(),
     onLayoutChange: () => updateLayout()
   });
 
@@ -122,29 +166,33 @@ async function start() {
 
   // ---------- 指针交互 ----------
   let down = null;
+  let pointerX = 0;
+  let pointerY = 0;
+  let pointerPending = false;
   canvas.addEventListener('pointerdown', (e) => {
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     canvas.classList.add('is-dragging');
     ui.hideTooltip();
   });
 
+  // 仅记录最新坐标，实际拾取合并到渲染帧处理，避免高频事件重复遍历
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
     if (e.buttons) {
       layer.setHover(-1);
       ui.hideTooltip();
+      pointerPending = false;
       return;
     }
-    const idx = layer.pick(e.clientX, e.clientY);
-    layer.setHover(idx);
-    canvas.classList.toggle('is-pointer', idx >= 0);
-    if (idx >= 0) ui.showTooltip(list[idx], e.clientX, e.clientY);
-    else ui.hideTooltip();
+    pointerX = e.clientX;
+    pointerY = e.clientY;
+    pointerPending = true;
   });
 
   canvas.addEventListener('pointerleave', () => {
     layer.setHover(-1);
     ui.hideTooltip();
+    pointerPending = false;
   });
 
   canvas.addEventListener('pointerup', (e) => {
@@ -192,20 +240,86 @@ async function start() {
     globe.setAutoRotate(false);
   }
 
+  // ---------- 历史喷发时间轴 ----------
+  const timelineRange = document.getElementById('timeline-range');
+  const timelineYear = document.getElementById('timeline-year');
+  const timelinePlay = document.getElementById('timeline-play');
+  const timelineReset = document.getElementById('timeline-reset');
+  let timelinePlaying = false;
+  let timelineAcc = 0;
+  const MIN_YEAR = Number(timelineRange.min);
+  const MAX_YEAR = Number(timelineRange.max);
+
+  function setTimelineYear(year, fromPlay = false) {
+    const y = Math.round(year);
+    timelineRange.value = String(y);
+    timelineYear.textContent = String(y);
+    layer.setTimeYear(y >= MAX_YEAR ? null : y);
+    if (!fromPlay && timelinePlaying) stopTimeline();
+  }
+  function stopTimeline() {
+    timelinePlaying = false;
+    timelinePlay.textContent = '▶';
+    timelinePlay.setAttribute('aria-label', '播放时间轴');
+    timelinePlay.classList.remove('is-playing');
+  }
+  timelineRange.addEventListener('input', () => setTimelineYear(Number(timelineRange.value)));
+  timelinePlay.addEventListener('click', () => {
+    if (timelinePlaying) { stopTimeline(); return; }
+    if (Number(timelineRange.value) >= MAX_YEAR) setTimelineYear(MIN_YEAR, true);
+    timelinePlaying = true;
+    timelineAcc = 0;
+    timelinePlay.textContent = '❚❚';
+    timelinePlay.setAttribute('aria-label', '暂停时间轴');
+    timelinePlay.classList.add('is-playing');
+  });
+  timelineReset.addEventListener('click', () => { stopTimeline(); setTimelineYear(MAX_YEAR); });
+
   // ---------- 渲染循环 ----------
   const clock = new THREE.Clock();
   const pos = { x: 0, y: 0 };
+  let rafId = 0;
+  let elapsed = 0;
   function animate() {
+    rafId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.1);
-    const t = clock.elapsedTime;
+    elapsed += dt;
+    // 时间轴自动推进：约每 0.12 秒前进一年
+    if (timelinePlaying) {
+      timelineAcc += dt;
+      while (timelineAcc >= 0.12) {
+        timelineAcc -= 0.12;
+        const next = Number(timelineRange.value) + 1;
+        if (next > MAX_YEAR) { stopTimeline(); break; }
+        setTimelineYear(next, true);
+      }
+    }
     globe.update(dt);
-    layer.update(t, dt);
+    layer.update(elapsed, dt);
+    if (pointerPending) {
+      pointerPending = false;
+      const idx = layer.pick(pointerX, pointerY);
+      layer.setHover(idx);
+      canvas.classList.toggle('is-pointer', idx >= 0);
+      if (idx >= 0) ui.showTooltip(list[idx], pointerX, pointerY);
+      else ui.hideTooltip();
+    }
     if (layer.selectedIndex >= 0) {
       ui.updateLabel(pos, layer.getScreenPosition(layer.selectedIndex, pos));
     }
     globe.render();
-    requestAnimationFrame(animate);
   }
+
+  // 页面切到后台时停掉渲染，避免空转耗电；回到前台后重置时钟，防止 dt 突增造成跳变
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+    } else if (!rafId) {
+      clock.getDelta();
+      animate();
+    }
+  });
 
   window.addEventListener('resize', () => {
     globe.resize();

@@ -5,8 +5,9 @@
   "description": "基于 three.js 的全球火山 3D 地球可视化",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "cesium:assets": "node scripts/copy-cesium.mjs",
+    "dev": "npm run cesium:assets && vite",
+    "build": "npm run cesium:assets && vite build",
     "preview": "vite preview",
     "data": "node scripts/build-data.mjs",
     "posters": "node scripts/generate-posters.mjs",
@@ -15,11 +16,16 @@
     "deploy:cos": "node scripts/deploy-cos.mjs"
   },
   "dependencies": {
-    "three": "^0.170.0"
+    "cesium": "^1.129.0",
+    "nosleep.js": "^0.12.0",
+    "three": "~0.170.0"
   },
   "devDependencies": {
-    "cos-nodejs-sdk-v5": "^3.0.0",
-    "pinyin-pro": "^3.29.5",
-    "vite": "^5.4.11"
+    "cos-nodejs-sdk-v5": "~3.0.0",
+    "pinyin-pro": "~3.29.5",
+    "vite": "~5.4.11"
+  },
+  "overrides": {
+    "@zip.js/zip.js": "2.7.58"
   }
 }

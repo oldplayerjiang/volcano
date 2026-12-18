@@ -20,6 +20,8 @@ const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3();
 const _proj = new THREE.Vector3();
+const _tweenDir = new THREE.Vector3();
+const _tweenQuat = new THREE.Quaternion();
 
 export class Globe {
   /**
@@ -82,13 +84,15 @@ export class Globe {
   }
 
   _buildLights() {
-    this.ambient = new THREE.AmbientLight(0xcfe0ff, 1.15);
-    this.sun = new THREE.DirectionalLight(0xffffff, 2.9);
+    // 写实昼夜：较低环境光 + 固定方向太阳，产生真实的明暗交界
+    this.ambient = new THREE.AmbientLight(0xbcd2f5, 0.55);
+    this.sun = new THREE.DirectionalLight(0xfff4e6, 2.6);
+    this.sunDir = new THREE.Vector3(1, 0.35, 0.4).normalize();
     this.scene.add(this.ambient, this.sun, this.sun.target);
   }
 
   _buildStars() {
-    const count = 2800;
+    const count = 3600;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -100,21 +104,23 @@ export class Globe {
       positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       positions[i * 3 + 1] = r * Math.cos(phi);
       positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-      const b = 0.35 + Math.random() * 0.65;
+      // 少量亮星 + 大量暗星，形成层次；并带冷暖色差
+      const bright = Math.random() > 0.92;
+      const b = bright ? 0.9 + Math.random() * 0.1 : 0.18 + Math.random() * 0.5;
       const tint = Math.random();
-      colors[i * 3] = b * (tint > 0.8 ? 1 : 0.85);
-      colors[i * 3 + 1] = b * 0.9;
-      colors[i * 3 + 2] = b * (tint < 0.2 ? 1 : 0.92);
+      colors[i * 3] = b * (tint > 0.82 ? 1 : 0.88);
+      colors[i * 3 + 1] = b * (0.88 + Math.random() * 0.1);
+      colors[i * 3 + 2] = b * (tint < 0.25 ? 1 : 0.9);
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const material = new THREE.PointsMaterial({
-      size: 1.7,
+      size: 1.6,
       sizeAttenuation: false,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       depthWrite: false
     });
     const stars = new THREE.Points(geometry, material);
@@ -155,7 +161,7 @@ export class Globe {
     cloudsMap.anisotropy = anisotropy;
 
     this.earth = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 160, 160),
+      new THREE.SphereGeometry(1, 128, 128),
       new THREE.MeshPhongMaterial({
         map: this.textures['4k'],
         normalMap,
@@ -168,7 +174,7 @@ export class Globe {
     this.scene.add(this.earth);
 
     this.clouds = new THREE.Mesh(
-      new THREE.SphereGeometry(1.012, 96, 96),
+      new THREE.SphereGeometry(1.012, 64, 64),
       new THREE.MeshLambertMaterial({
         map: cloudsMap,
         transparent: true,
@@ -178,6 +184,48 @@ export class Globe {
     );
     this.clouds.renderOrder = 1;
     this.scene.add(this.clouds);
+
+    // 夜间城市灯光层：仅在背光半球显现，营造昼夜交界
+    const lightsMap = loader.load(`${BASE}textures/earth_lights_2048.png`);
+    lightsMap.colorSpace = THREE.SRGBColorSpace;
+    lightsMap.anisotropy = anisotropy;
+    this.nightLights = new THREE.Mesh(
+      new THREE.SphereGeometry(1.0008, 96, 96),
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uLights: { value: lightsMap },
+          uSunDir: { value: new THREE.Vector3(1, 0, 0) }
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          void main() {
+            vUv = uv;
+            vNormal = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D uLights;
+          uniform vec3 uSunDir;
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          void main() {
+            // 背光面（dot<0）才显示灯光，晨昏线柔和过渡
+            float night = smoothstep(0.12, -0.18, dot(normalize(vNormal), normalize(uSunDir)));
+            vec3 lights = texture2D(uLights, vUv).rgb;
+            float lum = max(lights.r, max(lights.g, lights.b));
+            vec3 warm = mix(lights, vec3(1.0, 0.72, 0.42), 0.35);
+            gl_FragColor = vec4(warm * 1.25, lum * night);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    this.nightLights.renderOrder = 1;
+    this.scene.add(this.nightLights);
 
     if (this.hdEnabled) this._loadHighDetail();
   }
@@ -229,27 +277,42 @@ export class Globe {
   _buildAtmosphere() {
     // 地球边缘的蓝色薄雾
     const rim = new THREE.Mesh(
-      new THREE.SphereGeometry(1.0015, 128, 128),
+      new THREE.SphereGeometry(1.0015, 96, 96),
       new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: new THREE.Color(0x6fb6ff) } },
+        uniforms: {
+          uColor: { value: new THREE.Color(0x6fb6ff) },
+          uWarm: { value: new THREE.Color(0xff9a5e) },
+          uSunPosition: { value: new THREE.Vector3(-3, 2, 3) }
+        },
         vertexShader: /* glsl */ `
+          uniform vec3 uSunPosition;
           varying vec3 vNormal;
           varying vec3 vViewPos;
+          varying vec3 vWorldNormal;
+          varying vec3 vSunDir;
           void main() {
             vec4 mv = modelViewMatrix * vec4(position, 1.0);
             vViewPos = -mv.xyz;
             vNormal = normalize(normalMatrix * normal);
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            vSunDir = normalize(uSunPosition);
             gl_Position = projectionMatrix * mv;
           }
         `,
         fragmentShader: /* glsl */ `
           uniform vec3 uColor;
+          uniform vec3 uWarm;
           varying vec3 vNormal;
           varying vec3 vViewPos;
+          varying vec3 vWorldNormal;
+          varying vec3 vSunDir;
           void main() {
             float f = 1.0 - max(dot(normalize(vNormal), normalize(vViewPos)), 0.0);
-            float a = pow(f, 3.6) * 0.85;
-            gl_FragColor = vec4(uColor * a, 1.0);
+            float a = pow(f, 3.2) * 0.9;
+            // 晨昏线附近偏暖，向阳面偏冷蓝
+            float sun = max(dot(normalize(vWorldNormal), normalize(vSunDir)), 0.0);
+            vec3 col = mix(uWarm, uColor, smoothstep(0.05, 0.55, sun));
+            gl_FragColor = vec4(col * a, 1.0);
           }
         `,
         blending: THREE.AdditiveBlending,
@@ -259,11 +322,12 @@ export class Globe {
     );
     rim.renderOrder = 2;
     this.scene.add(rim);
+    this.rim = rim;
 
     // 地球外侧的大气辉光
     this.atmosphereRadius = 1.17;
     const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(this.atmosphereRadius, 128, 128),
+      new THREE.SphereGeometry(this.atmosphereRadius, 96, 96),
       new THREE.ShaderMaterial({
         uniforms: {
           uColor: { value: new THREE.Color(0x4d9dff) },
@@ -438,18 +502,22 @@ export class Globe {
       const tw = this.tween;
       const t = Math.min((performance.now() - tw.start) / tw.dur, 1);
       const e = easeInOutCubic(t);
-      const dir = tw.startDir.clone().applyQuaternion(tw.qId.clone().slerp(tw.q, e));
-      cam.position.copy(dir.multiplyScalar(THREE.MathUtils.lerp(tw.startDist, tw.endDist, e)));
+      _tweenQuat.copy(tw.qId).slerp(tw.q, e);
+      _tweenDir.copy(tw.startDir).applyQuaternion(_tweenQuat)
+        .multiplyScalar(THREE.MathUtils.lerp(tw.startDist, tw.endDist, e));
+      cam.position.copy(_tweenDir);
       cam.lookAt(0, 0, 0);
       if (t >= 1) this.tween = null;
     }
     this.controls.update();
 
-    // 灯光跟随相机，保证可见半球始终被照亮
+    // 太阳方向固定在世界空间（缓慢自转），产生真实昼夜交界
     cam.updateMatrixWorld();
-    _right.setFromMatrixColumn(cam.matrixWorld, 0);
-    _up.setFromMatrixColumn(cam.matrixWorld, 1);
-    this.sun.position.copy(cam.position).addScaledVector(_right, -2.2).addScaledVector(_up, 1.7);
+    this.sunDir.applyAxisAngle(THREE.Object3D.DEFAULT_UP, dt * 0.02).normalize();
+    this.sun.position.copy(this.sunDir).multiplyScalar(5);
+    this.sun.target.position.set(0, 0, 0);
+    if (this.rim) this.rim.material.uniforms.uSunPosition.value.copy(this.sun.position);
+    if (this.nightLights) this.nightLights.material.uniforms.uSunDir.value.copy(this.sunDir);
 
     if (this.clouds) {
       this.clouds.rotation.y += dt * 0.0035;

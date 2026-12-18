@@ -13,6 +13,14 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
-    chunkSizeWarningLimit: 1200
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        // three 体积大且稳定，单独成块以便业务代码更新时复用长期缓存
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three';
+        }
+      }
+    }
   }
 });
