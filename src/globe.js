@@ -61,6 +61,10 @@ export class Globe {
       || this.canUseHighDetail === false;
     this.postProcessingEnabled = !lowPower;
     this.postPixelRatioCap = lowPower ? 1 : 1.5;
+    this.rendererPixelRatioCap = lowPower ? 1 : 2;
+    this.qualityTier = lowPower ? 'performance' : 'auto';
+    this._frameSamples = [];
+    this._autoDegraded = false;
     this._introPlaying = false;
 
     this.scene = new THREE.Scene();
@@ -203,7 +207,9 @@ export class Globe {
     this.scene.add(this.clouds);
 
     // 第二层薄云：缓慢反向漂移，让云带具备层次但不抢地表细节
-    const cloudsHighMap = cloudsMap.clone();
+    const cloudsHighMap = loader.load(`${BASE}textures/earth_clouds_4k.webp`);
+    cloudsHighMap.colorSpace = THREE.SRGBColorSpace;
+    cloudsHighMap.anisotropy = anisotropy;
     cloudsHighMap.wrapS = THREE.RepeatWrapping;
     cloudsHighMap.offset.x = 0.36;
     this.cloudsHigh = new THREE.Mesh(
@@ -526,6 +532,25 @@ export class Globe {
     return this.postProcessingEnabled;
   }
 
+  /** 首屏采样帧耗时，持续过慢时自动降级到性能渲染，不改动用户手动选择 */
+  autoDegrade(dt) {
+    if (this.qualityTier !== 'auto' || this._autoDegraded || !this.composer) return false;
+    this._frameSamples.push(dt);
+    if (this._frameSamples.length < 120) return false;
+    const avg = this._frameSamples.reduce((a, b) => a + b, 0) / this._frameSamples.length;
+    this._frameSamples = [];
+    if (avg <= 0.034) return false;
+    this.qualityTier = 'performance';
+    this._autoDegraded = true;
+    this.postPixelRatioCap = 1;
+    this.rendererPixelRatioCap = 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
+    this.enablePostProcessing(false);
+    this.resize();
+    console.warn('检测到帧率偏低，已自动切换到性能渲染模式。');
+    return true;
+  }
+
   /** 首屏由远及近的开场运镜；尊重 reduced-motion */
   playIntro() {
     if (this.reducedMotion || this._introPlaying || this.tween) return false;
@@ -553,7 +578,7 @@ export class Globe {
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.rendererPixelRatioCap || 2);
     if (this.renderer.getPixelRatio() !== dpr) this.renderer.setPixelRatio(dpr);
     this.width = w;
     this.height = h;

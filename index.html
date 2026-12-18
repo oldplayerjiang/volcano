@@ -26,6 +26,8 @@
         <div class="topbar-actions">
           <button id="btn-sidebar" class="btn btn-ghost only-mobile" type="button">火山列表</button>
           <button id="btn-tour" class="btn btn-ghost" type="button" aria-pressed="false">故事导览</button>
+          <button id="btn-story-scroll" class="btn btn-ghost" type="button" aria-pressed="false">长卷故事</button>
+          <button id="btn-present" class="btn btn-ghost" type="button" aria-pressed="false">演示模式</button>
           <button id="btn-insights" class="btn btn-ghost" type="button">数据洞察</button>
           <button id="btn-video" class="btn btn-primary" type="button">火山影像</button>
         </div>
@@ -45,37 +47,67 @@
             <button class="tab" data-tab="recent" role="tab" type="button">近期喷发</button>
             <button class="tab" data-tab="all" role="tab" type="button">全部</button>
           </div>
-          <div class="filters">
-            <label class="filter">
-              <span>国家</span>
-              <select id="filter-country"><option value="">全部国家</option></select>
-            </label>
-            <label class="filter">
-              <span>活动</span>
-              <select id="filter-activity">
-                <option value="">全部时段</option>
-                <option value="recent">2000 年后</option>
-                <option value="c20">1900–1999</option>
-                <option value="historic">1–1899</option>
-                <option value="holocene">全新世/不明</option>
-              </select>
-            </label>
-            <label class="filter">
-              <span>地区</span>
-              <select id="filter-region"><option value="">全部地区</option></select>
-            </label>
-            <label class="filter">
-              <span>海拔</span>
-              <select id="filter-elevation">
-                <option value="">全部海拔</option>
-                <option value="submarine">海底火山</option>
-                <option value="low">低于 1000 米</option>
-                <option value="mid">1000–3000 米</option>
-                <option value="high">3000 米以上</option>
-              </select>
-            </label>
-            <button class="filter-reset" id="filter-reset" type="button">重置</button>
-          </div>
+          <details class="sidebar-section" id="filters-panel">
+            <summary>筛选与图层 <small>国家 · 地区 · 编码</small></summary>
+            <div class="sidebar-section-body">
+              <div class="filters">
+                <label class="filter">
+                  <span>国家</span>
+                  <select id="filter-country"><option value="">全部国家</option></select>
+                </label>
+                <label class="filter">
+                  <span>活动</span>
+                  <select id="filter-activity">
+                    <option value="">全部时段</option>
+                    <option value="recent">2000 年后</option>
+                    <option value="c20">1900–1999</option>
+                    <option value="historic">1–1899</option>
+                    <option value="holocene">全新世/不明</option>
+                  </select>
+                </label>
+                <label class="filter">
+                  <span>地区</span>
+                  <select id="filter-region"><option value="">全部地区</option></select>
+                </label>
+                <label class="filter">
+                  <span>海拔</span>
+                  <select id="filter-elevation">
+                    <option value="">全部海拔</option>
+                    <option value="submarine">海底火山</option>
+                    <option value="low">低于 1000 米</option>
+                    <option value="mid">1000–3000 米</option>
+                    <option value="high">3000 米以上</option>
+                  </select>
+                </label>
+                <button class="filter-reset" id="filter-reset" type="button">重置</button>
+              </div>
+              <div class="marker-controls">
+                <label class="filter">
+                  <span>标记编码</span>
+                  <select id="marker-encoding" aria-label="标记编码">
+                    <option value="activity">活动年代</option>
+                    <option value="evidence">证据等级</option>
+                    <option value="type">火山类型</option>
+                  </select>
+                </label>
+                <label class="filter">
+                  <span>图层</span>
+                  <select id="layer-mode" aria-label="图层模式">
+                    <option value="all">全部火山</option>
+                    <option value="famous">著名火山</option>
+                    <option value="active">2000 年后</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </details>
+          <section class="featured-stories" aria-label="精选故事">
+            <div class="featured-stories-head">
+              <span>精选故事</span>
+              <small>每日聚焦 · 非实时</small>
+            </div>
+            <div id="featured-stories"></div>
+          </section>
         </div>
         <div class="list" id="list" role="list"></div>
         <div class="legend" id="legend" aria-label="图例"></div>
@@ -88,6 +120,12 @@
         <div class="timeline-main">
           <div class="timeline-top">
             <span class="timeline-label">历史喷发时间轴</span>
+            <select class="timeline-window" id="timeline-window" aria-label="时间观察窗口" title="时间观察窗口">
+              <option value="cumulative">累计至今</option>
+              <option value="rolling5">滚动 5 年</option>
+              <option value="decade">完整十年</option>
+              <option value="single">单一年份</option>
+            </select>
             <span class="timeline-year" id="timeline-year">2026</span>
           </div>
           <div class="timeline-track">
@@ -169,6 +207,28 @@
           </div>
         </footer>
       </aside>
+
+      <div class="story-scroll" id="story-scroll" hidden role="dialog" aria-modal="true" aria-label="长卷故事">
+        <header class="story-scroll-head">
+          <div>
+            <span class="story-scroll-badge">纪录片长卷</span>
+            <h2>六次改变认知的喷发</h2>
+            <p>向下滚动，跟随地球镜头穿越两个世纪。</p>
+          </div>
+          <div class="story-scroll-actions">
+            <div class="story-progress-track" aria-hidden="true"><span data-story-progress></span></div>
+            <button class="icon-btn" type="button" data-story-close aria-label="退出长卷故事">×</button>
+          </div>
+        </header>
+        <div class="story-scroll-content" data-story-content tabindex="0"></div>
+        <footer class="story-scroll-foot">
+          <button type="button" data-story-prev>上一章</button>
+          <span>滚动或方向键翻章 · Esc 退出</span>
+          <button type="button" data-story-next>下一章</button>
+        </footer>
+      </div>
+
+      <button class="present-exit" id="present-exit" type="button" hidden>退出演示 · Esc</button>
 
       <div class="terrain-modal" id="terrain-modal" hidden>
         <div class="terrain-dialog" role="dialog" aria-modal="true" aria-label="3D 火山地形">

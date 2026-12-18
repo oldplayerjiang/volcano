@@ -370,6 +370,41 @@ export function tVei(vei) {
   return `VEI ${vei}`;
 }
 
+/** 时间轴观察窗口：只改变显隐口径，不改变原始喷发年份 */
+export const TIME_WINDOWS = [
+  { key: 'cumulative', label: '累计至今', hint: '显示截至所选年份已有记录的火山' },
+  { key: 'rolling5', label: '滚动 5 年', hint: '显示所选年份及此前 4 年有喷发记录的火山' },
+  { key: 'decade', label: '完整十年', hint: '显示所选年份所在十年内有喷发记录的火山' },
+  { key: 'single', label: '单一年份', hint: '仅显示该年份有喷发记录的火山' }
+];
+
+/** 火山标记的视觉编码模式：颜色与尺寸只表达字段，不表达危险等级 */
+export const ENCODING_MODES = [
+  { key: 'activity', label: '活动年代', hint: '颜色与大小对应最近喷发年份区间' },
+  { key: 'evidence', label: '证据等级', hint: '颜色区分 GVP 活动证据类别' },
+  { key: 'type', label: '火山类型', hint: '颜色区分主要火山类型，大小保持一致' }
+];
+
+export const LAYER_MODES = [
+  { key: 'all', label: '全部火山', hint: '显示筛选结果中的全部火山' },
+  { key: 'famous', label: '著名火山', hint: '只显示精选著名火山' },
+  { key: 'active', label: '2000 年后', hint: '只显示 2000 年以后有喷发记录的火山' }
+];
+
+export const DATA_TERMS = {
+  noData: '暂无数据',
+  unrated: '未分级',
+  uncertain: '证据存疑',
+  notRealtime: '非实时数据',
+  source: '数据来源',
+  caveat: '已知偏差'
+};
+
+/** 时间窗口文案 */
+export function tTimeWindow(key) {
+  return TIME_WINDOWS.find((w) => w.key === key)?.label || TIME_WINDOWS[0].label;
+}
+
 /** 经纬度显示 */
 export function formatCoords(lat, lon) {
   const ns = lat >= 0 ? 'N' : 'S';

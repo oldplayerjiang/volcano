@@ -1,5 +1,9 @@
 import {
   ACTIVITY_CLASSES,
+  DATA_TERMS,
+  ENCODING_MODES,
+  LAYER_MODES,
+  TIME_WINDOWS,
   activityClass,
   elevationBand,
   formatCoords,
@@ -60,8 +64,15 @@ export class UI {
    * @param {() => void} [options.onTourNext]
    * @param {(index: number) => void} [options.onTourStep]
    * @param {() => void} [options.onTourClose]
+   * @param {() => void} [options.onStoryScrollToggle]
+   * @param {() => void} [options.onPresentToggle]
+   * @param {(index: number) => void} [options.onStoryChapter]
    * @param {(event: object) => void} [options.onTimelineEvent]
+   * @param {(mode: string) => void} [options.onTimelineWindow]
+   * @param {(mode: string) => void} [options.onEncodingChange]
+   * @param {(mode: string) => void} [options.onLayerModeChange]
    * @param {(predicate: (v: object) => boolean) => void} [options.onFilterChange]
+   * @param {object} [options.meta] 数据来源与口径元数据
    */
   constructor({
     list,
@@ -78,8 +89,15 @@ export class UI {
     onTourNext,
     onTourStep,
     onTourClose,
+    onStoryScrollToggle,
+    onPresentToggle,
+    onStoryChapter,
     onTimelineEvent,
-    onFilterChange
+    onTimelineWindow,
+    onEncodingChange,
+    onLayerModeChange,
+    onFilterChange,
+    meta
   }) {
     this.list = list;
     this.onSelect = onSelect;
@@ -93,8 +111,15 @@ export class UI {
     this.onTourNext = onTourNext || null;
     this.onTourStep = onTourStep || null;
     this.onTourClose = onTourClose || null;
+    this.onStoryScrollToggle = onStoryScrollToggle || null;
+    this.onPresentToggle = onPresentToggle || null;
+    this.onStoryChapter = onStoryChapter || null;
     this.onTimelineEvent = onTimelineEvent || null;
+    this.onTimelineWindow = onTimelineWindow || null;
+    this.onEncodingChange = onEncodingChange || null;
+    this.onLayerModeChange = onLayerModeChange || null;
     this.onFilterChange = onFilterChange || null;
+    this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
     this.detailsPromise = detailsPromise || Promise.resolve({});
     this.details = null;
@@ -104,6 +129,7 @@ export class UI {
     this.detailView = 'overview';
     this.query = '';
     this.filters = { country: '', activity: '', region: '', elevation: '' };
+    this.encoding = 'activity';
     this.compareIds = [
       this.list.find((v) => v.id === '211020')?.id || this.list[0]?.id,
       this.list.find((v) => v.id === '273083')?.id || this.list[1]?.id
@@ -132,6 +158,8 @@ export class UI {
       activity: document.getElementById('filter-activity'),
       region: document.getElementById('filter-region'),
       elevation: document.getElementById('filter-elevation'),
+      markerEncoding: document.getElementById('marker-encoding'),
+      layerMode: document.getElementById('layer-mode'),
       filterReset: document.getElementById('filter-reset'),
       list: document.getElementById('list'),
       legend: document.getElementById('legend'),
@@ -160,7 +188,8 @@ export class UI {
       tourDots: document.getElementById('tour-dots'),
       tourPrev: document.getElementById('tour-prev'),
       tourNext: document.getElementById('tour-next'),
-      timelineEvents: document.getElementById('timeline-events')
+      timelineEvents: document.getElementById('timeline-events'),
+      timelineWindow: document.getElementById('timeline-window')
     };
 
     const countries = [...new Set(this.list.map((v) => v.c).filter(Boolean))]
@@ -219,6 +248,17 @@ export class UI {
     el.elevation?.addEventListener('change', () => {
       this.filters.elevation = el.elevation.value;
       this.renderList();
+    });
+    el.timelineWindow?.addEventListener('change', () => {
+      this.onTimelineWindow?.(el.timelineWindow.value);
+    });
+    el.markerEncoding?.addEventListener('change', () => {
+      this.encoding = el.markerEncoding.value;
+      this._renderLegend();
+      this.onEncodingChange?.(this.encoding);
+    });
+    el.layerMode?.addEventListener('change', () => {
+      this.onLayerModeChange?.(el.layerMode.value);
     });
     el.filterReset.addEventListener('click', () => {
       this.query = '';
@@ -304,6 +344,12 @@ export class UI {
     document.getElementById('data-close').addEventListener('click', () => { el.dataModal.hidden = true; });
 
     el.btnTour?.addEventListener('click', () => this.onTourToggle?.());
+    document.getElementById('btn-story-scroll')?.addEventListener('click', () => this.onStoryScrollToggle?.());
+    document.getElementById('btn-present')?.addEventListener('click', () => this.onPresentToggle?.());
+    document.getElementById('featured-stories')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-story-index]');
+      if (card) this.onStoryChapter?.(Number(card.dataset.storyIndex));
+    });
     el.tourPrev?.addEventListener('click', () => this.onTourPrev?.());
     el.tourNext?.addEventListener('click', () => this.onTourNext?.());
     el.tourCard?.addEventListener('click', (e) => {
@@ -358,11 +404,23 @@ export class UI {
         else if (this.detailOpen) this.onClose();
         return;
       }
-      // 弹窗打开时把 Tab 焦点限制在弹窗内
-      if (e.key === 'Tab' && !el.modal.hidden) {
-        const focusables = [...el.modal.querySelectorAll(
-          'button, video[controls], a[href], [tabindex]:not([tabindex="-1"])'
-        )].filter((node) => !node.disabled && node.offsetParent !== null);
+      // 弹窗打开时把 Tab 焦点限制在当前弹窗内
+      if (e.key === 'Tab') {
+        const storyScroll = document.getElementById('story-scroll');
+        const terrainModal = document.getElementById('terrain-modal');
+        const dialog = !el.modal.hidden
+          ? el.modal
+          : !el.dataModal.hidden
+            ? el.dataModal.querySelector('.data-dialog')
+            : storyScroll && !storyScroll.hidden
+              ? storyScroll
+              : terrainModal && !terrainModal.hidden
+                ? terrainModal.querySelector('.terrain-dialog')
+                : null;
+        if (!dialog) return;
+        const focusables = [...dialog.querySelectorAll(
+          'button:not([disabled]), video[controls], a[href], input, select, [tabindex]:not([tabindex="-1"])'
+        )].filter((node) => node.offsetParent !== null);
         if (!focusables.length) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
@@ -378,9 +436,39 @@ export class UI {
   }
 
   _renderLegend() {
-    this.el.legend.innerHTML = ACTIVITY_CLASSES.map(
-      (c) => `<div class="legend-item"><span class="dot" style="background:${c.color};color:${c.color}"></span>${c.label}</div>`
-    ).join('');
+    const meta = this.meta;
+    const definitions = meta?.definitions || [
+      ['活动强度', '按最近一次喷发年份分区间展示，不是 VEI 或危险等级。'],
+      ['VEI', '仅为公开史实明确的事件标注，未标注不代表规模小。']
+    ];
+    const caveats = meta?.caveats || ['数据不是实时喷发监测；当前活动请查阅 GVP 周报。'];
+    const legendItems = this.encoding === 'evidence'
+      ? [
+          ['有喷发观测记录', '#ff3d2e'], ['喷发年代已测定', '#ff8a1f'],
+          ['证据可信', '#ffc83d'], ['证据存疑', '#93a1b5'], ['全新世扰动', '#5b8fff']
+        ]
+      : this.encoding === 'type'
+        ? [
+            ['层状火山', '#ff6a3d'], ['盾状火山', '#5b8fff'], ['破火山口', '#ffc83d'],
+            ['火山场', '#8ef0c0'], ['其他类型', '#c9a7ff']
+          ]
+        : ACTIVITY_CLASSES.map((c) => [c.label, c.color]);
+    const modeInfo = ENCODING_MODES.find((m) => m.key === this.encoding) || ENCODING_MODES[0];
+    this.el.legend.innerHTML = `
+      <div class="legend-mode">${esc(modeInfo.label)} · ${esc(modeInfo.hint)}</div>
+      <div class="legend-list">
+        ${legendItems.map(([label, color]) => `<div class="legend-item"><span class="dot" style="background:${color};color:${color}"></span>${esc(label)}</div>`).join('')}
+      </div>
+      <details class="legend-note">
+        <summary>口径与来源 · ${esc(DATA_TERMS.notRealtime)}</summary>
+        <div class="legend-note-body">
+          <p>${esc(meta?.source?.note || '数据来源：史密森尼全球火山计划（GVP）公开数据。')}</p>
+          <dl>${definitions.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+          <p>图层：${LAYER_MODES.map((m) => `${esc(m.label)}（${esc(m.hint)}）`).join('；')}</p>
+          <p class="legend-caveat">${esc(DATA_TERMS.caveat)}：${caveats.map((c) => esc(c)).join(' ')}</p>
+          <a href="${esc(meta?.source?.url || 'https://volcano.si.edu/')}" target="_blank" rel="noopener noreferrer">${esc(DATA_TERMS.source)}：${esc(meta?.source?.nameZh || 'GVP')} ↗</a>
+        </div>
+      </details>`;
   }
 
   /** 在时间轴刻度层叠加著名喷发事件节点 */
@@ -408,6 +496,56 @@ export class UI {
       const event = TIMELINE_EVENTS[Number(btn.dataset.timelineEvent)];
       if (event) this.onTimelineEvent?.(event);
     });
+  }
+
+  /** 生成滚动叙事章节内容；图片复用详情数据，不新增请求 */
+  renderScrollStory(chapters, details = {}) {
+    const host = document.querySelector('#story-scroll [data-story-content]');
+    if (!host) return;
+    host.innerHTML = chapters.map((chapter, index) => {
+      const d = details[chapter.volcanoId];
+      const photo = d?.p
+        ? `<img src="${esc(d.p)}" alt="${esc(chapter.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`
+        : '<div class="story-chapter-placeholder" aria-hidden="true"></div>';
+      return `
+        <section class="story-chapter ${index === 0 ? 'is-active' : ''}" data-story-chapter data-story-index="${index}">
+          <div class="story-chapter-media">
+            ${photo}
+            <span class="story-chapter-year">${esc(chapter.yearLabel)}</span>
+          </div>
+          <div class="story-chapter-body">
+            <p class="story-chapter-kicker">${esc(chapter.kicker || `第 ${index + 1} 章`)}</p>
+            <h3>${esc(chapter.title)}</h3>
+            <p class="story-chapter-subtitle">${esc(chapter.subtitle)}</p>
+            <p class="story-chapter-lead">${esc(chapter.narrative)}</p>
+            <ul>${chapter.events.map((e) => `<li><b>${esc(e.year)}</b><span>${esc(e.label)}</span></li>`).join('')}</ul>
+            <p class="story-chapter-source">资料来源：${esc(chapter.source)}</p>
+          </div>
+        </section>`;
+    }).join('');
+  }
+
+  /** 精选故事卡与每日聚焦：按本地日期稳定选择，不制造实时喷发含义 */
+  renderFeaturedStories(chapters) {
+    const host = document.getElementById('featured-stories');
+    if (!host || !chapters.length) return;
+    const now = new Date();
+    const key = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+    let hash = 0;
+    for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    const dailyIndex = hash % chapters.length;
+    const card = (chapter, index, label) => `
+      <button class="featured-story ${label === '今日聚焦' ? 'is-daily' : ''}" type="button" data-story-index="${index}" title="${esc(chapter.shareSummary || chapter.title)}">
+        <span>${esc(label)}</span>
+        <b>${esc(chapter.title)}</b>
+        <small>${esc(chapter.yearLabel)} · ${esc(chapter.subtitle)}</small>
+      </button>`;
+    const daily = chapters[dailyIndex];
+    const rest = chapters.filter((_, i) => i !== dailyIndex).slice(0, 3);
+    host.innerHTML = card(daily, dailyIndex, '今日聚焦') + rest.map((chapter) => {
+      const index = chapters.indexOf(chapter);
+      return card(chapter, index, '精选');
+    }).join('');
   }
 
   /** 设置统计文字，数字带滚动入场动画 */
@@ -814,6 +952,16 @@ export class UI {
             <label>火山 B <select data-compare="b">${compareOptions(this.compareIds[1])}</select></label>
           </div>
           <div data-slot="compare-result"></div>
+        </section>
+        <section class="data-card data-card-wide data-source-card">
+          <h3>口径与来源 <small>${esc(DATA_TERMS.notRealtime)}</small></h3>
+          <p>${esc(this.meta?.source?.note || '数据来源：史密森尼全球火山计划（GVP）公开数据。')}</p>
+          <div class="source-grid">
+            <div><h4>时间窗口</h4><ul>${TIME_WINDOWS.map((w) => `<li><b>${esc(w.label)}</b> · ${esc(w.hint)}</li>`).join('')}</ul></div>
+            <div><h4>字段口径</h4><ul>${(this.meta?.definitions || []).map(([k, v]) => `<li><b>${esc(k)}</b> · ${esc(v)}</li>`).join('')}</ul></div>
+          </div>
+          <p class="note">${esc(DATA_TERMS.caveat)}：${(this.meta?.caveats || []).map((c) => esc(c)).join(' ')}</p>
+          <a class="source-link" href="${esc(this.meta?.source?.url || 'https://volcano.si.edu/')}" target="_blank" rel="noopener noreferrer">前往 GVP 官方数据 ↗</a>
         </section>
       </div>`;
   }

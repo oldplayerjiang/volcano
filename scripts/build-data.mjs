@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pinyin } from 'pinyin-pro';
-import { tCountry, tEvidence, tRegion, tSubregion, tType, translateTectonic } from '../src/i18n.js';
+import { ACTIVITY_CLASSES, tCountry, tEvidence, tRegion, tSubregion, tType, translateTectonic } from '../src/i18n.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (p) => JSON.parse(fs.readFileSync(path.join(root, p), 'utf8'));
@@ -159,6 +159,43 @@ writeJson('public/data/volcanoes.json', list);
 writeJson('public/data/details.json', details);
 writeJson('public/data/details-core.json', detailsCore);
 writeJson('public/data/details-summary.json', detailsSummary);
+
+const meta = {
+  generatedAt: new Date().toISOString(),
+  source: {
+    name: 'Smithsonian Institution Global Volcanism Program（GVP）',
+    nameZh: '史密森尼学会全球火山计划',
+    dataset: 'Volcanoes of the World / Holocene Volcanoes',
+    url: 'https://volcano.si.edu/',
+    note: '本项目使用 GVP 公开数据；中文名称与精选简介由本项目整理。'
+  },
+  totals: {
+    volcanoes: list.length,
+    famous: list.filter((v) => v.ft).length,
+    recent2000: list.filter((v) => v.y !== null && v.y >= 2000).length,
+    withSummary: Object.keys(detailsSummary).length,
+    withEruptionCount: Object.values(detailsCore).filter((d) => d.eruptionCount != null).length
+  },
+  definitions: [
+    ['活动强度', '按最近一次喷发年份分区间展示，是时间分区，不是 VEI 或危险等级。'],
+    ['VEI', '火山爆发指数；本项目只为公开史实中明确给出等级的著名事件标注。未标注不等于规模小。'],
+    ['可解析喷发次数', '仅从 GVP 英文地质摘要中明确写出的“N eruptions”提取；带 about/over 等词时显示“约”。未做推断或补算。'],
+    ['证据存疑', '保留 GVP 的 Evidence_Category 原文语义，不把存疑记录当作确认喷发。']
+  ],
+  caveats: [
+    '数据不是实时喷发监测；当前活动请查阅 GVP 周报或当地火山观测机构。',
+    '小喷发、偏远地区与海底喷发存在漏报；1980 年后卫星与监测能力提升，记录数量上升部分来自观测能力变化。',
+    '喷发日期常只精确到年；无年份或公元前年份会单独归类，不参与“2000 年以来”等统计。',
+    '景点照片与视频为独立资料来源，详情中分别标注版权；不代表 GVP 官方影像。'
+  ],
+  visualLegend: {
+    activityClasses: ACTIVITY_CLASSES.map(({ key, label, color }) => ({ key, label, color })),
+    noData: '暂无数据 / 年代不明',
+    unrated: '未分级',
+    uncertain: '证据存疑'
+  }
+};
+writeJson('public/data/meta.json', meta);
 
 const stat = (label, fn) => console.log(`${label}: ${list.filter(fn).length}`);
 console.log(`火山总数: ${list.length}，其中著名火山: ${list.filter((v) => v.ft).length}`);

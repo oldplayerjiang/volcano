@@ -4,6 +4,22 @@ import { activityClass } from './i18n.js';
 
 const MARKER_RADIUS = 1.004;
 const CLASS_SIZE = { recent: 11, c20: 9.5, historic: 8.5, holocene: 7.5 };
+const EVIDENCE_STYLE = {
+  'Eruption Observed': { color: '#ff3d2e', size: 10.5 },
+  'Eruption Dated': { color: '#ff8a1f', size: 9.5 },
+  'Evidence Credible': { color: '#ffc83d', size: 8.8 },
+  'Evidence Uncertain': { color: '#93a1b5', size: 7.5 },
+  'Unrest / Holocene': { color: '#5b8fff', size: 8 }
+};
+const TYPE_STYLE = [
+  { test: /Stratovolcano/i, color: '#ff6a3d' },
+  { test: /Shield/i, color: '#5b8fff' },
+  { test: /Caldera/i, color: '#ffc83d' },
+  { test: /Volcanic field/i, color: '#8ef0c0' },
+  { test: /Lava dome|cone|Maar|Crater|Fissure/i, color: '#c9a7ff' }
+];
+
+const typeColor = (type) => TYPE_STYLE.find((g) => g.test.test(type || ''))?.color || '#93a1b5';
 
 const _pickVec = new THREE.Vector3();
 const _screenVec = new THREE.Vector3();
@@ -160,6 +176,8 @@ export class VolcanoLayer {
       size[i] = CLASS_SIZE[cls.key] ?? 8;
     });
     this.baseColors = col.slice();
+    this._encoding = 'activity';
+    this._layerMode = 'all';
     this._highlightYear = null;
     this._highlightIndex = -1;
 
@@ -250,12 +268,27 @@ export class VolcanoLayer {
     const attr = this.points.geometry.getAttribute('aVisible');
     const filter = this._filterPredicate;
     const year = this._timeYear;
+    const window = this._timeWindow || 'cumulative';
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
       let show = filter ? (filter(v) ? 1 : 0) : 1;
-      // 时间轴：只显示在该年份及之前有过喷发活动的火山；无年份数据者始终显示
-      if (show && year != null && typeof v.y === 'number') {
-        show = v.y <= year ? 1 : 0;
+      if (show && this._layerMode === 'famous') show = v.ft ? 1 : 0;
+      if (show && this._layerMode === 'active') show = v.y != null && v.y >= 2000 ? 1 : 0;
+      if (show && year != null) {
+        const y = v.y;
+        if (typeof y !== 'number') {
+          // 无年份只在累计视角保留，避免把“年代不明”误读为某一年喷发
+          show = window === 'cumulative' ? 1 : 0;
+        } else if (window === 'single') {
+          show = y === year ? 1 : 0;
+        } else if (window === 'rolling5') {
+          show = y >= year - 4 && y <= year ? 1 : 0;
+        } else if (window === 'decade') {
+          const start = Math.floor(year / 10) * 10;
+          show = y >= start && y <= start + 9 ? 1 : 0;
+        } else {
+          show = y <= year ? 1 : 0;
+        }
       }
       this.visible[i] = show;
       attr.array[i] = show;
@@ -274,6 +307,52 @@ export class VolcanoLayer {
   setTimeYear(year) {
     this._timeYear = year;
     this._applyVisibility();
+  }
+
+  /** 时间观察窗口：累计 / 滚动 5 年 / 完整十年 / 单一年份 */
+  setTimeWindow(mode, year) {
+    this._timeWindow = mode || 'cumulative';
+    if (year !== undefined) this._timeYear = year;
+    this._applyVisibility();
+  }
+
+  /** 图层模式：全部 / 著名火山 / 2000 年后，与筛选和时间窗口叠加 */
+  setLayerMode(mode) {
+    this._layerMode = mode || 'all';
+    this._applyVisibility();
+  }
+
+  /** 视觉编码模式：活动年代 / 证据等级 / 火山类型 */
+  setEncoding(mode) {
+    this._encoding = mode || 'activity';
+    const colorAttr = this.points.geometry.getAttribute('aColor');
+    const sizeAttr = this.points.geometry.getAttribute('aSize');
+    const color = new THREE.Color();
+    this.list.forEach((v, i) => {
+      let hex;
+      let size;
+      if (this._encoding === 'evidence') {
+        const style = EVIDENCE_STYLE[v.ev] || EVIDENCE_STYLE['Evidence Uncertain'];
+        hex = style.color;
+        size = style.size;
+      } else if (this._encoding === 'type') {
+        hex = typeColor(v.t);
+        size = 8.8;
+      } else {
+        const cls = activityClass(v.y);
+        hex = cls.color;
+        size = CLASS_SIZE[cls.key] ?? 8;
+      }
+      color.set(hex);
+      colorAttr.array[i * 3] = color.r;
+      colorAttr.array[i * 3 + 1] = color.g;
+      colorAttr.array[i * 3 + 2] = color.b;
+      sizeAttr.array[i] = size;
+    });
+    colorAttr.needsUpdate = true;
+    sizeAttr.needsUpdate = true;
+    this.baseColors = colorAttr.array.slice();
+    this.setHighlightYear(this._highlightYear, this._highlightIndex);
   }
 
   /** 导览事件年份高亮：只改变颜色，不改变时间轴筛选的可见性 */

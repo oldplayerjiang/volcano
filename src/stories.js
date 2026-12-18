@@ -140,6 +140,14 @@ export const TOUR_CHAPTERS = [
   }
 ];
 
+/** 为长卷与故事卡补充展示字段；仍只复用已有文案，不新增史实判断 */
+TOUR_CHAPTERS.forEach((chapter, index) => {
+  chapter.kicker = `第 ${String(index + 1).padStart(2, '0')} 章 · ${chapter.yearLabel}`;
+  chapter.summary = chapter.events[0]?.summary || chapter.narrative;
+  chapter.source = chapter.events[0]?.source || 'GVP 与公开史实';
+  chapter.shareSummary = `${chapter.title} · ${chapter.narrative.slice(0, 42)}…`;
+});
+
 /** 时间轴上的著名喷发节点；年份用于同步导览与详情故事视图 */
 export const TIMELINE_EVENTS = TOUR_CHAPTERS.map((chapter) => ({
   year: chapter.year,

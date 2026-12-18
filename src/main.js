@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ScrollStory } from './scrollytelling.js';
 import './style.css';
 import { Globe } from './globe.js';
 import { VolcanoLayer } from './volcanoLayer.js';
@@ -103,7 +104,11 @@ async function start() {
       return legacyDetails;
     }
   };
-  const [list, details] = await Promise.all([fetchJson('data/volcanoes.json'), loadDetailsCore()]);
+  const [list, details, meta] = await Promise.all([
+    fetchJson('data/volcanoes.json'),
+    loadDetailsCore(),
+    fetchJson('data/meta.json', { retries: 0 }).catch(() => null)
+  ]);
 
   let summariesCache = null;
   const loadSummaries = async () => {
@@ -120,12 +125,39 @@ async function start() {
   const layer = new VolcanoLayer(globe, list);
   const indexById = new Map(list.map((v, i) => [v.id, i]));
   let tour = null;
+  let scrollStory = null;
+  let presenting = false;
+
+  const hashParams = () => new URLSearchParams(location.hash.replace(/^#/, ''));
+  function writeHash(values) {
+    const params = hashParams();
+    for (const [key, value] of Object.entries(values)) {
+      if (value == null || value === '') params.delete(key);
+      else params.set(key, String(value));
+    }
+    const qs = params.toString();
+    history.replaceState(null, '', qs ? `#${qs}` : location.pathname + location.search);
+  }
+
+  function setPresenting(on) {
+    presenting = Boolean(on);
+    document.body.classList.toggle('is-presenting', presenting);
+    const btn = document.getElementById('btn-present');
+    if (btn) {
+      btn.classList.toggle('is-on', presenting);
+      btn.setAttribute('aria-pressed', String(presenting));
+    }
+    const exit = document.getElementById('present-exit');
+    if (exit) exit.hidden = !presenting;
+    writeHash({ mode: presenting ? 'present' : null });
+    if (presenting && !tour?.active) tour?.start();
+  }
 
   function select(v, { detailView, distance } = {}) {
     if (!v) {
       layer.setSelected(-1);
       ui.select(null);
-      history.replaceState(null, '', location.pathname + location.search);
+      writeHash({ v: null, story: null });
       updateLayout();
       return;
     }
@@ -133,7 +165,7 @@ async function start() {
     ui.select(v);
     if (detailView) ui.setDetailView(detailView);
     globe.flyTo(v.la, v.lo, distance ? { distance } : {});
-    history.replaceState(null, '', `#v=${v.id}`);
+    writeHash({ v: v.id, story: null });
   }
 
   const terrain = setupTerrain({
@@ -155,6 +187,7 @@ async function start() {
 
   ui = new UI({
     list,
+    meta,
     detailsPromise: Promise.resolve(details),
     loadSummaries,
     onSelect: select,
@@ -163,7 +196,19 @@ async function start() {
     onTerrain: (v) => terrain.open(v),
     onTerrainClose: () => terrain.close(),
     onLayoutChange: () => updateLayout(),
-    onTourToggle: () => (tour?.active ? tour.exit() : tour?.start()),
+    onTourToggle: () => {
+      if (scrollStory?.active) scrollStory.exit();
+      return tour?.active ? tour.exit() : tour?.start();
+    },
+    onStoryScrollToggle: () => {
+      if (scrollStory?.active) scrollStory.exit();
+      else scrollStory?.start();
+    },
+    onPresentToggle: () => setPresenting(!presenting),
+    onStoryChapter: (index) => {
+      if (scrollStory?.active) scrollStory.go(index);
+      else tour?.go(index);
+    },
     onTourPrev: () => tour?.prev(),
     onTourNext: () => tour?.next(),
     onTourStep: (index) => tour?.go(index),
@@ -175,6 +220,13 @@ async function start() {
       const v = list.find((item) => item.id === event.volcanoId);
       if (v) select(v, { detailView: 'story', distance: 1.7 });
     },
+    onTimelineWindow: (mode) => {
+      tour?.exit();
+      stopTimeline();
+      layer.setTimeWindow(mode, Number(timelineRange.value));
+    },
+    onEncodingChange: (mode) => layer.setEncoding(mode),
+    onLayerModeChange: (mode) => layer.setLayerMode(mode),
     onFilterChange: (predicate) => layer.setFilter(predicate)
   });
 
@@ -255,18 +307,19 @@ async function start() {
   globe.setHighDetail(savedHd === null ? globe.canUseHighDetail : savedHd === '1');
 
   const cinemaBtn = document.getElementById('toggle-cinema');
+  const syncCinema = () => {
+    if (!cinemaBtn) return;
+    cinemaBtn.classList.toggle('is-on', globe.postProcessingEnabled);
+    cinemaBtn.setAttribute('aria-pressed', String(globe.postProcessingEnabled));
+    cinemaBtn.title = globe.postProcessingEnabled
+      ? '关闭泛光与色调映射，切换到性能渲染'
+      : '性能渲染模式，点击开启电影光影';
+  };
   if (cinemaBtn) {
     const savedCinema = localStorage.getItem('volcano-globe-cinema');
     globe.enablePostProcessing(
       savedCinema === null ? globe.postProcessingEnabled : savedCinema === '1'
     );
-    const syncCinema = () => {
-      cinemaBtn.classList.toggle('is-on', globe.postProcessingEnabled);
-      cinemaBtn.setAttribute('aria-pressed', String(globe.postProcessingEnabled));
-      cinemaBtn.title = globe.postProcessingEnabled
-        ? '关闭泛光与色调映射，切换到性能渲染'
-        : '性能渲染模式，点击开启电影光影';
-    };
     syncCinema();
     cinemaBtn.addEventListener('click', () => {
       const next = !globe.postProcessingEnabled;
@@ -279,6 +332,18 @@ async function start() {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     globe.setAutoRotate(false);
   }
+
+  document.getElementById('present-exit')?.addEventListener('click', () => setPresenting(false));
+  document.addEventListener('keydown', (e) => {
+    if (!presenting || scrollStory?.active) return;
+    if (e.key === 'Escape') {
+      setPresenting(false);
+      return;
+    }
+    if (e.target?.closest('input, select, textarea')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); tour?.next(); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); tour?.prev(); }
+  }, true);
 
   // ---------- 历史喷发时间轴 ----------
   const timelineRange = document.getElementById('timeline-range');
@@ -358,16 +423,29 @@ async function start() {
       if (volcano) select(volcano, { detailView: 'story', distance: chapter.camera?.distance });
       ui.renderTour(chapter, this.index, TOUR_CHAPTERS.length);
       ui.setTourButtonActive(true);
+      writeHash({ v: chapter.volcanoId, story: chapter.id, mode: presenting ? 'present' : null });
     },
     exit() {
       if (!this.active) return;
       this.active = false;
       this.index = -1;
+      if (scrollStory?.active) scrollStory.exit();
       layer.setHighlightYear(null);
       ui.hideTour();
       setTimelineYear(MAX_YEAR);
     }
   };
+
+  ui.renderScrollStory(TOUR_CHAPTERS, details);
+  ui.renderFeaturedStories(TOUR_CHAPTERS);
+  scrollStory = new ScrollStory({
+    root: document.getElementById('story-scroll'),
+    chapters: TOUR_CHAPTERS,
+    onChapter: (index) => tour?.go(index),
+    onClose: () => {
+      if (tour?.active) tour.exit();
+    }
+  });
 
   // ---------- 渲染循环 ----------
   const clock = new THREE.Clock();
@@ -378,6 +456,7 @@ async function start() {
     rafId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.1);
     elapsed += dt;
+    if (globe.autoDegrade(dt)) syncCinema();
     // 时间轴自动推进：约每 0.12 秒前进一年
     if (timelinePlaying) {
       timelineAcc += dt;
@@ -426,15 +505,26 @@ async function start() {
   hideLoading();
   animate();
 
-  const hasDeepLink = Boolean(new URLSearchParams(location.hash.replace(/^#/, '')).get('v'));
+  const initialParams = hashParams();
+  const hasDeepLink = Boolean(initialParams.get('v') || initialParams.get('story'));
   if (!hasDeepLink && globe.playIntro()) {
     document.body.classList.add('intro-playing');
     setTimeout(() => document.body.classList.remove('intro-playing'), 3600);
   }
 
-  // ---------- 地址栏深链：#v=火山编号 ----------
+  // ---------- 地址栏深链：兼容 #v=编号，并支持 story / mode 参数 ----------
   const selectFromHash = () => {
-    const id = new URLSearchParams(location.hash.replace(/^#/, '')).get('v');
+    const params = hashParams();
+    setPresenting(params.get('mode') === 'present');
+    const storyId = params.get('story');
+    if (storyId) {
+      const chapterIndex = TOUR_CHAPTERS.findIndex((c) => c.id === storyId || c.volcanoId === params.get('v'));
+      if (chapterIndex >= 0) {
+        tour.go(chapterIndex);
+        return;
+      }
+    }
+    const id = params.get('v');
     const idx = id ? indexById.get(id) : undefined;
     if (idx !== undefined) select(list[idx]);
   };
@@ -443,7 +533,7 @@ async function start() {
 
   // 开发模式下暴露内部对象，便于调试与自动化检查
   if (import.meta.env.DEV) {
-    window.__volcanoApp = { globe, layer, list, ui, select, tour };
+    window.__volcanoApp = { globe, layer, list, ui, select, tour, scrollStory, meta };
   }
 }
 
