@@ -1,0 +1,188 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { amapUrl, haversineKm, wgs84ToGcj02 } from '../src/coords.js';
+import { GLOSSARY, SHORTCUTS } from '../src/glossary.js';
+import { activityClass, formatYear, tEvidence, tType } from '../src/i18n.js';
+import { addVisited, emptyPassport, evaluateBadges, loadPassport, markBadges, passportStats, savePassport } from '../src/passport.js';
+import { buildQuiz } from '../src/quiz.js';
+import { ARCHIVES, MYSTERIES, getArchive, getDailyMystery } from '../src/narrative.js';
+import { TRIVIA, getDailyTrivia, getRandomTrivia } from '../src/trivia.js';
+import { activityScore, formatDistance, regionPulse, similarVolcanoes } from '../src/metrics.js';
+
+describe('坐标工具', () => {
+  it('同一点距离为零', () => {
+    expect(haversineKm(18, 125, 18, 125)).toBe(0);
+  });
+
+  it('赤道 1 度经度约 111 公里', () => {
+    expect(haversineKm(0, 0, 0, 1)).toBeCloseTo(111.19, 1);
+  });
+
+  it('距离计算不因经度跨越 180 度而放大', () => {
+    expect(haversineKm(0, 179, 0, -179)).toBeCloseTo(222.39, 1);
+  });
+
+  it('境外坐标不做 GCJ-02 偏移', () => {
+    expect(wgs84ToGcj02(-122.4, 37.8)).toEqual({ lon: -122.4, lat: 37.8 });
+  });
+
+  it('境内坐标产生偏移并生成高德链接', () => {
+    const p = wgs84ToGcj02(116.4, 39.9);
+    expect(p.lon).toBeGreaterThan(116.4);
+    expect(amapUrl(39.9, 116.4, '测试火山')).toContain('uri.amap.com/marker');
+  });
+});
+
+describe('知识词典', () => {
+  it('术语与快捷键均有内容且无重复', () => {
+    expect(GLOSSARY.length).toBeGreaterThan(5);
+    expect(new Set(GLOSSARY.map((x) => x.term)).size).toBe(GLOSSARY.length);
+    expect(GLOSSARY.every((x) => x.en && x.text)).toBe(true);
+    expect(SHORTCUTS.some(([key]) => key === '/')).toBe(true);
+    expect(SHORTCUTS.some(([key]) => key === '?')).toBe(true);
+  });
+});
+
+describe('展示层格式化', () => {
+  it('年份与活动分级', () => {
+    expect(formatYear(null)).toBe('年代不明');
+    expect(formatYear(-50)).toBe('公元前 50 年');
+    expect(activityClass(2020).key).toBe('recent');
+    expect(activityClass(1950).key).toBe('c20');
+    expect(activityClass(1000).key).toBe('historic');
+    expect(activityClass(null).key).toBe('holocene');
+  });
+
+  it('字段翻译保留未知值', () => {
+    expect(tType('Stratovolcano')).toBe('层状火山');
+    expect(tEvidence('Eruption Observed')).toBe('有喷发观测记录');
+    expect(tType('Unknown Type')).toBe('Unknown Type');
+  });
+});
+
+
+
+describe('火山护照', () => {
+  const list = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+
+  it('本地记录在损坏或缺失时安全回退', () => {
+    const store = { getItem: () => '{bad json', setItem: () => {} };
+    expect(loadPassport(store)).toEqual(emptyPassport());
+    expect(loadPassport({ getItem: () => null, setItem: () => {} })).toEqual(emptyPassport());
+  });
+
+  it('探索记录去重并能写入存储', () => {
+    let p = addVisited(emptyPassport(), '211020');
+    p = addVisited(p, '211020');
+    expect(p.visited).toEqual(['211020']);
+    let saved = null;
+    savePassport(p, { getItem: () => null, setItem: (_k, v) => { saved = v; } });
+    expect(JSON.parse(saved).visited).toEqual(['211020']);
+  });
+
+  it('统计与徽章按真实数据计算', () => {
+    const p = { visited: ['211020'], quizBest: 4, badges: [] };
+    const stats = passportStats(p, list);
+    expect(stats.count).toBe(1);
+    expect(stats.level).toBe(1);
+    const badges = evaluateBadges(p, list);
+    expect(badges.find((b) => b.id === 'first').unlocked).toBe(true);
+    expect(badges.find((b) => b.id === 'quiz').unlocked).toBe(true);
+    expect(badges.find((b) => b.id === 'ten').unlocked).toBe(false);
+    const result = markBadges(p, list);
+    expect(result.fresh.map((b) => b.id)).toContain('first');
+    expect(markBadges(result.passport, list).fresh).toEqual([]);
+  });
+});
+
+describe('火山侦探题生成', () => {
+  const list = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+
+  it('生成 5 题，每题 4 个不重复选项且包含答案', () => {
+    const questions = buildQuiz(list, { count: 5, random: () => 0.5 });
+    expect(questions).toHaveLength(5);
+    for (const q of questions) {
+      expect(q.options).toHaveLength(4);
+      expect(new Set(q.options.map((o) => o.id)).size).toBe(4);
+      expect(q.options.some((o) => o.id === q.answer)).toBe(true);
+      expect(q.clues.length).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+
+
+describe('深度叙事内容', () => {
+  it('档案与谜题字段完整且映射真实火山', () => {
+    expect(ARCHIVES.length).toBeGreaterThanOrEqual(10);
+    expect(MYSTERIES.length).toBeGreaterThanOrEqual(8);
+    const archive = getArchive(ARCHIVES[0].volcanoId);
+    expect(archive?.chapters.length).toBeGreaterThanOrEqual(3);
+    expect(archive?.monologue).toBeTruthy();
+    expect(getArchive('not-a-volcano')).toBeNull();
+  });
+
+  it('每日一谜同一天确定', () => {
+    const date = '2026-12-19';
+    expect(getDailyMystery(date)?.id).toBe(getDailyMystery(date)?.id);
+  });
+});
+
+describe('冷知识引擎', () => {
+  it('条目充足且编号唯一', () => {
+    expect(TRIVIA.length).toBeGreaterThanOrEqual(70);
+    expect(new Set(TRIVIA.map((t) => t.id)).size).toBe(TRIVIA.length);
+  });
+
+  it('每日与随机抽取可复现并可排除', () => {
+    expect(getDailyTrivia('2026-12-19').id).toBe(getDailyTrivia('2026-12-19').id);
+    const fact = getRandomTrivia([], () => 0.2);
+    expect(fact).toBeTruthy();
+    expect(getRandomTrivia(TRIVIA.map((t) => t.id))).toBeNull();
+  });
+});
+
+describe('智能指标', () => {
+  const list = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+
+  it('探索价值分在 0-100 且稳定', () => {
+    expect(activityScore(list[0])).toBeGreaterThanOrEqual(0);
+    expect(activityScore(list[0])).toBeLessThanOrEqual(100);
+    expect(activityScore(null)).toBe(0);
+  });
+
+  it('相似火山排除自身且结果稳定', () => {
+    const similar = similarVolcanoes(list[0], list, 5);
+    expect(similar).toHaveLength(5);
+    expect(similar.some((v) => v.id === list[0].id)).toBe(false);
+    expect(similar.map((v) => v.id)).toEqual(similarVolcanoes(list[0], list, 5).map((v) => v.id));
+  });
+
+  it('区域统计与距离格式化', () => {
+    const pulse = regionPulse(list);
+    expect(pulse.length).toBeGreaterThan(0);
+    expect(pulse[0]).toHaveProperty('count');
+    expect(formatDistance(0.4)).toContain('m');
+    expect(formatDistance(12345)).toContain(',');
+    expect(formatDistance(-1)).toBe('—');
+  });
+});
+
+describe('火山数据完整性', () => {
+  const list = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+
+  it('数量与编号唯一', () => {
+    expect(list.length).toBeGreaterThan(1000);
+    expect(new Set(list.map((v) => v.id)).size).toBe(list.length);
+  });
+
+  it('经纬度合法且名称存在', () => {
+    for (const v of list) {
+      expect(v.la).toBeGreaterThanOrEqual(-90);
+      expect(v.la).toBeLessThanOrEqual(90);
+      expect(v.lo).toBeGreaterThanOrEqual(-180);
+      expect(v.lo).toBeLessThanOrEqual(180);
+      expect(v.zh || v.n).toBeTruthy();
+    }
+  });
+});

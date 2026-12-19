@@ -41,6 +41,16 @@ export function wgs84ToGcj02(lon, lat) {
   return { lon: lon + dLon, lat: lat + dLat };
 }
 
+/** 两座火山之间的大圆距离（公里），用于对比视图 */
+export function haversineKm(lat1, lon1, lat2, lon2) {
+  const rad = PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
 /** 高德地图标注跳转链接 */
 export function amapUrl(lat, lon, name) {
   const p = wgs84ToGcj02(lon, lat);

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="stylesheet" href="./cesium/Widgets/widgets.css" />
+    <link rel="preload" as="image" href="./textures/earth_2k.jpg" crossorigin="anonymous" />
     <title>全球火山 · three.js 3D 地球</title>
     <meta
       name="description"
@@ -28,8 +28,12 @@
           <button id="btn-tour" class="btn btn-ghost" type="button" aria-pressed="false">故事导览</button>
           <button id="btn-story-scroll" class="btn btn-ghost" type="button" aria-pressed="false">长卷故事</button>
           <button id="btn-present" class="btn btn-ghost" type="button" aria-pressed="false">演示模式</button>
+          <button id="btn-wander" class="btn btn-primary" type="button">随机发现</button>
+          <button id="btn-quiz" class="btn btn-ghost" type="button">侦探挑战</button>
+          <button id="btn-passport" class="btn btn-ghost" type="button">火山护照</button>
+          <button id="btn-glossary" class="btn btn-ghost" type="button" aria-label="知识词典与快捷键">知识词典</button>
           <button id="btn-insights" class="btn btn-ghost" type="button">数据洞察</button>
-          <button id="btn-video" class="btn btn-primary" type="button">火山影像</button>
+          <button id="btn-video" class="btn btn-ghost" type="button">火山影像</button>
         </div>
       </header>
 
@@ -109,6 +113,10 @@
             <div id="featured-stories"></div>
           </section>
         </div>
+        <section class="daily-discovery" aria-label="每日发现">
+          <div class="daily-head"><span>每日发现</span><small>非实时 · 历史资料</small></div>
+          <div id="daily-content"></div>
+        </section>
         <div class="list" id="list" role="list"></div>
         <div class="legend" id="legend" aria-label="图例"></div>
       </aside>
@@ -144,6 +152,7 @@
         <button class="chip" id="toggle-plates" type="button" aria-pressed="false">板块边界</button>
         <button class="chip" id="toggle-hd" type="button" aria-pressed="false">高清地表</button>
         <button class="chip" id="toggle-cinema" type="button" aria-pressed="true">电影光影</button>
+        <button class="chip" id="toggle-audio" type="button" aria-pressed="false">环境音</button>
         <button class="chip" id="btn-reset" type="button">重置视角</button>
       </div>
 
@@ -184,6 +193,64 @@
           <div class="data-body" id="data-body"></div>
         </div>
       </div>
+
+      <div class="data-modal" id="glossary-modal" hidden>
+        <div class="data-dialog glossary-dialog" role="dialog" aria-modal="true" aria-label="知识词典与快捷键">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">FIELD GUIDE</span>
+              <h2>知识词典与快捷键</h2>
+              <p>读懂火山数据，快速上手地球探索</p>
+            </div>
+            <button class="icon-btn" id="glossary-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="data-body" id="glossary-body"></div>
+        </div>
+      </div>
+
+      <div class="data-modal" id="archive-modal" hidden>
+        <div class="data-dialog archive-dialog" role="dialog" aria-modal="true" aria-label="火山深度档案">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">DEEP ARCHIVE</span>
+              <h2 id="archive-title">火山深度档案</h2>
+              <p id="archive-sub">非实时 · 历史与地质资料</p>
+            </div>
+            <button class="icon-btn" id="archive-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="data-body" id="archive-body"></div>
+        </div>
+      </div>
+
+      <div class="data-modal" id="passport-modal" hidden>
+        <div class="data-dialog" role="dialog" aria-modal="true" aria-label="火山护照">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">EXPLORER PASSPORT</span>
+              <h2>我的火山护照</h2>
+              <p>每一次点击都会留下足迹，探索越多，解锁越多</p>
+            </div>
+            <button class="icon-btn" id="passport-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="data-body" id="passport-body"></div>
+        </div>
+      </div>
+
+      <div class="data-modal" id="quiz-modal" hidden>
+        <div class="data-dialog quiz-dialog" role="dialog" aria-modal="true" aria-label="火山侦探挑战">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">VOLCANO DETECTIVE</span>
+              <h2>火山侦探挑战</h2>
+              <p>根据线索认出火山，答对 4 题解锁“火山侦探”徽章</p>
+            </div>
+            <button class="icon-btn" id="quiz-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="data-body" id="quiz-body"></div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
 
       <aside class="tour-card" id="tour-card" hidden aria-live="polite" aria-label="故事导览">
         <header class="tour-head">

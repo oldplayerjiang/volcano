@@ -30,7 +30,18 @@ async function ensureCesium() {
   if (loadingPromise) return loadingPromise;
   loadingPromise = (async () => {
     window.CESIUM_BASE_URL = `${BASE}cesium/`;
-    Cesium = await import('cesium');
+    // 样式表只在真正打开地形视图时加载，不占用首屏请求
+    const css = new Promise((resolve) => {
+      if (document.querySelector('link[data-cesium-css]')) { resolve(); return; }
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = `${BASE}cesium/Widgets/widgets.css`;
+      link.dataset.cesiumCss = '1';
+      link.onload = resolve;
+      link.onerror = resolve;
+      document.head.appendChild(link);
+    });
+    [Cesium] = await Promise.all([import('cesium'), css]);
     if (TERRAIN_CONFIG.ionToken) {
       Cesium.Ion.defaultAccessToken = TERRAIN_CONFIG.ionToken;
     }

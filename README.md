@@ -8,10 +8,20 @@
 - **火山标记**：按最近一次喷发时间分为四级配色，悬停显示名称，点击选中。
 - **定位**：选中后镜头沿大圆飞向该火山，地址栏写入 `#v=火山编号`，可直接分享深链。
 - **详情面板**：实拍照片、中文简介、海拔、最近喷发、火山类型、经纬度、构造背景、岩石类型等信息，并提供高德地图、OpenStreetMap、Google 地图与 GVP 原始页面链接。
+- **对比**：详情面板“对比”按钮直接进入数据洞察，自动把当前火山设为对比对象，并计算两座火山之间的球面大圆距离。
+- **知识词典**：顶部“知识词典”或按 `?` 打开术语表与快捷键说明；按 `/` 聚焦搜索框。
+- **随机发现**：顶部“随机发现”一键跳到一座精选火山，并弹出发现卡；每次探索都会记入护照。
+- **火山护照**：本地保存探索足迹、国家/地区与海拔统计，7 枚成就徽章随探索逐步解锁，无需登录。
+- **侦探挑战**：根据所在地区、火山类型、海拔、最近喷发等线索猜火山，5 题一轮，即时反馈并可跳转到地图查看；最佳成绩写入护照。
+- **深度档案**：12 座火山的 cinematic 长文档案（多章叙事、第一人称独白、未解之谜），内容模块点击后才加载，不占首屏。
+- **每日发现**：侧栏每日更新一条火山冷知识与一道未解之谜，点击谜题直接翻开对应档案。
+- **相似火山与探索价值**：详情页给出 0–100 探索价值分和 4 座相似火山，可一键跳转。
+- **沉浸氛围**：可开关的合成环境音（低频轰鸣与风噪）与视觉特效（流星、灰烬、发现爆发、飞行微震），均尊重 reduced-motion。
+- **响应式**：桌面端控件与时间轴分区摆放；窄屏顶栏改为两行横向滚动，控件移到时间轴上方，不再互相遮挡。
 - **全中文**：1209 座火山全部有中文名称，火山区、火山亚区、国家/地区、火山类型、岩石类型等字段均为中文。
 - **搜索与筛选**：按中文名、拼音/首字母、英文名或国家/地区搜索，可按国家和活动时段筛选，提供“著名火山 / 近期喷发 / 全部”三个标签页。
 - **影像**：详情面板只播放**该火山自己的实拍视频**（带封面海报）；没有视频的火山只展示实拍照片，不会播放其他火山的视频。右上角“火山影像”可浏览全部片段。视频文件不进入构建产物，统一托管在 COS 同桶的 `media/videos/` 前缀下；清单 `src` 使用绝对 URL，加载失败时会自动回退旧路径。
-- **性能**：云层与水体贴图使用 WebP，地表默认加载 4K、支持切换 8K 高清并在失败时回退；详情英文地质摘要按需加载，JSON 以 gzip 预压缩上传。大视频从 `dist/` 和 Git 中移出后，构建产物从约 65 MB 降到约 19 MB（主要为贴图），网页部署更快。
+- **性能**：首屏只加载 2K 地表、基础数据与必要脚本（约 0.5 MB，gzip 口径）；4K 地表、法线、水体、2K 云层与夜间灯光在首帧后渐进补齐。详情数据、板块边界和 Cesium 样式表改为按需加载，8K 地表仅在用户开启“高清地表”后加载。渲染分辨率按实测帧耗时动态升降，持续过慢时自动关闭后处理。
 - **其他**：板块边界开关、高清地表开关、自动旋转开关、重置视角、站点图标。
 
 ## 运行
@@ -23,17 +33,19 @@ npm install
 npm run dev      # 开发服务器，默认 http://localhost:5173
 npm run build    # 构建到 dist/
 npm run preview  # 预览构建结果
+npm test         # 运行坐标、术语、护照、侦探题、叙事、冷知识、指标与数据完整性测试
 npm run data         # 从 GVP 原始数据重新生成 public/data/*.json
+npm run textures:lite # 由 4K 贴图生成 2K 首屏贴图
 npm run posters      # 重新生成视频封面（需本地安装 Python 包 imageio-ffmpeg）
 npm run fetch:videos # 从维基共享资源重新下载视频到 media/videos/（本地）
 npm run upload:media # 把 media/videos/*.webm 上传到 COS 同桶 media/videos/（本地）
 ```
 
-贴图 WebP 由 `python scripts/convert-textures.py` 生成，视频封面由 `npm run posters` 生成；两者都只需在修改素材时本地执行，生成的产物随源码提交，CI 不依赖 Python。视频大文件放在被 Git 忽略的 `media/videos/`，不进入仓库和 `dist/`，需通过 `npm run upload:media` 单独上传。
+贴图 WebP 由 `python scripts/convert-textures.py` 生成，2K 首屏贴图由 `npm run textures:lite` 从现有 4K 贴图生成，视频封面由 `npm run posters` 生成；两者都只需在修改素材时本地执行，生成的产物随源码提交，CI 不依赖 Python。视频大文件放在被 Git 忽略的 `media/videos/`，不进入仓库和 `dist/`，需通过 `npm run upload:media` 单独上传。
 
 ## 线上部署（腾讯云 COS 静态网站）
 
-项目是纯静态站点，不需要服务器或后端。视频大文件不进入构建产物，构建产物约 19 MB（含 8K/4K 贴图、JSON 数据、封面与清单）。首次部署和后续更新分两部分：网页产品用下面第 5 步部署，6 段视频用第 5.1 步在本地一次性上传。
+项目是纯静态站点，不需要服务器或后端。视频大文件不进入构建产物，构建产物约 26 MB（含 Cesium 静态资源、8K/4K/2K 贴图、JSON 数据、封面与清单），首屏实际传输约 0.5 MB。首次部署和后续更新分两部分：网页产品用下面第 5 步部署，6 段视频用第 5.1 步在本地一次性上传。
 
 ### 1. 创建 COS 存储桶
 
@@ -140,7 +152,7 @@ npm run upload:media
 打开第 1 步记录的静态网站域名，确认：
 
 - 地球与火山标记正常显示，无浏览器控制台报错；
-- Network 中 `assets/*.js`、`assets/*.css`、`data/volcanoes.json`、`data/details.json`、`data/plates.json`、`videos/manifest.json`、贴图和封面 `.webp` 均返回 200；6 段视频请求指向静态网站域名下的 `media/videos/*.webm` 绝对地址并返回 200；
+- Network 中首屏只请求 `assets/*.js`、`assets/*.css`、`data/volcanoes.json`、`data/meta.json`、`textures/earth_2k.jpg`；4K/2K 细节贴图、`data/details-core.json`、`videos/manifest.json` 在首帧后加载，`data/plates.json` 与 Cesium 样式表在首次打开对应功能时才加载；6 段视频请求指向静态网站域名下的 `media/videos/*.webm` 绝对地址并返回 200；
 - 点击火山后详情面板和视频可正常加载；若绝对地址暂时不可用，会自动回退到旧的 `/videos/*.webm` 路径。
 - 访问 `https://<静态网站域名>/#v=332010` 会自动定位到基拉韦厄火山。
 
@@ -148,13 +160,13 @@ npm run upload:media
 
 - `data/details-core.json`、`data/details-summary.json` 返回 200，展开“地质摘要”时能加载英文原文；
 - `textures/earth_clouds_4k.webp`、`textures/earth_water_4k.webp`、`videos/posters/*.webp`、`favicon.svg` 返回 200；
-- 底部“高清地表”开关可用；不支持 8K 的设备会自动禁用并保持 4K；
+- 底部“高清地表”默认关闭；支持 8K 的设备开启后才会加载 8K，失败自动回退 4K，不支持的设备会自动禁用该开关；
 - 拼音搜索（如输入 `lasikaer` 或 `lskehs`）和国家/活动筛选可用；
 - 只播放本火山自有视频，没有视频的火山仍只展示实拍照片。
 
 ### 8. 费用、CDN 与运维安全
 
-COS 按存储容量、请求次数和公网流量计费；当前首屏约 12 MB（JSON 已 gzip 预压缩），6 段视频约 46 MB 存放在同桶 `media/videos/` 前缀并按需加载，不计入网页构建产物。访问量增大后建议：
+COS 按存储容量、请求次数和公网流量计费；当前首屏约 0.5 MB（JSON 已 gzip 预压缩，图片按实际体积计），6 段视频约 46 MB 存放在同桶 `media/videos/` 前缀并按需加载，不计入网页构建产物。访问量增大后建议：
 
 1. 在腾讯云 CDN 控制台添加 COS 静态网站源站，启用 HTTPS 和 gzip/brotli 压缩；注意若 CDN 已压缩，不要再让源站重复压缩。
 2. 缓存规则：HTML 不缓存，JSON 短缓存，图片/视频长缓存；与上传脚本设置的 `Cache-Control` 保持一致。`media/videos/` 的视频设置为长期不可变缓存（`max-age=31536000, immutable`），清单 `videos/manifest.json` 保持短缓存便于替换地址。
@@ -193,6 +205,7 @@ scripts/
   build-data.mjs   由原始数据生成 public/data/*.json（npm run data）
   fetch-videos.mjs 重新下载视频到 media/videos/（npm run fetch:videos）
   convert-textures.py 将云层/水体贴图转换为 WebP
+  generate-lite-textures.mjs 由 4K 贴图生成 2K 首屏贴图
   generate-posters.mjs 从 media/videos/ 读取视频生成封面（npm run posters）
   upload-media.mjs 增量上传 media/videos/*.webm 到 COS media/videos/（npm run upload:media）
   deploy-cos.mjs   增量上传 dist/ 到腾讯云 COS（npm run deploy:cos）
@@ -205,7 +218,7 @@ scripts/
 - **火山数据**：史密森尼全球火山计划（GVP）全新世火山数据库，通过其 WFS 服务导出：
   `https://webservices.volcano.si.edu/geoserver/GVP-VOTW/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=GVP-VOTW:Smithsonian_VOTW_Holocene_Volcanoes&outputFormat=json`
   详情中的照片与地质摘要同样来自该数据集，照片版权归各自署名者所有。
-- **地球贴图**：NASA GIBS 的 Blue Marble 地形与海底地形影像（`BlueMarble_ShadedRelief_Bathymetry`，公有领域），经 WMS 导出为 8192×4096 与 4096×2048 两种分辨率；首屏先加载 4K，支持 8K 的设备可通过“高清地表”开关异步加载 8K，加载失败自动回退 4K。云层与水体掩膜来自 `turban/webgl-earth` 仓库的 4K 贴图并转换为 WebP，法线贴图来自 three.js 示例仓库。
+- **地球贴图**：NASA GIBS 的 Blue Marble 地形与海底地形影像（`BlueMarble_ShadedRelief_Bathymetry`，公有领域），经 WMS 导出为 8192×4096、4096×2048 与 2048×1024 三种分辨率；首屏先加载 2K，首帧后异步升级到 4K，支持 8K 的设备可通过“高清地表”开关再加载 8K，加载失败自动回退。云层与水体掩膜来自 `turban/webgl-earth` 仓库的 4K 贴图并转换为 WebP，首屏云层由 4K 云图降采样为 2K，两层云共用同一张贴图；法线贴图来自 three.js 示例仓库。
 - **板块边界**：PB2002 板块边界数据（`fraxen/tectonicplates` 仓库，许可信息见该仓库）。
 - **中文名称**：`data/curated-zh.json` 为人工整理的 77 座著名火山；`data/names-zh/*.json` 覆盖其余全部火山，`scripts/build-data.mjs` 会校验是否 1209 座全部覆盖。
 - **中文简介**：著名火山使用人工撰写的简介；其余火山由 `scripts/build-data.mjs` 依据 GVP 字段（位置、类型、海拔、最近喷发、构造背景）拼装一句中文概述。GVP 的地质摘要为英文原文，界面中默认折叠，可展开查看。

@@ -77,8 +77,6 @@ loadingFallbackTimer = setTimeout(() => {
   hideLoading();
 }, 15000);
 
-globe.loadPlates().catch((err) => console.warn(err));
-
 /** 根据侧边栏与详情面板的可见情况调整画面中心 */
 function updateLayout(immediate = false) {
   const w = window.innerWidth;
@@ -95,18 +93,25 @@ function updateLayout(immediate = false) {
 
 async function start() {
   let legacyDetails = null;
-  const loadDetailsCore = async () => {
-    try {
-      return await fetchJson('data/details-core.json');
-    } catch (err) {
-      console.warn(err);
-      legacyDetails = await fetchJson('data/details.json').catch(() => ({}));
-      return legacyDetails;
+  let detailsPromise = null;
+  /** 详情数据按需加载：首次选中、打开洞察或空闲后再取，不阻塞首屏 */
+  const loadDetails = () => {
+    if (!detailsPromise) {
+      detailsPromise = fetchJson('data/details-core.json')
+        .catch(async (err) => {
+          console.warn(err);
+          legacyDetails = await fetchJson('data/details.json').catch(() => ({}));
+          return legacyDetails;
+        })
+        .then((details) => {
+          ui?.updateScrollStoryDetails(details);
+          return details;
+        });
     }
+    return detailsPromise;
   };
-  const [list, details, meta] = await Promise.all([
+  const [list, meta] = await Promise.all([
     fetchJson('data/volcanoes.json'),
-    loadDetailsCore(),
     fetchJson('data/meta.json', { retries: 0 }).catch(() => null)
   ]);
 
@@ -127,6 +132,7 @@ async function start() {
   let tour = null;
   let scrollStory = null;
   let presenting = false;
+  let effects = null;
 
   const hashParams = () => new URLSearchParams(location.hash.replace(/^#/, ''));
   function writeHash(values) {
@@ -155,13 +161,17 @@ async function start() {
 
   function select(v, { detailView, distance } = {}) {
     if (!v) {
-      layer.setSelected(-1);
-      ui.select(null);
+    layer.setSelected(-1);
+    effects?.setAsh(false);
+    ui.select(null);
       writeHash({ v: null, story: null });
       updateLayout();
       return;
     }
     layer.setSelected(indexById.get(v.id));
+    globe.userData = globe.userData || {};
+    globe.userData.ashOrigin = { lat: v.la, lon: v.lo };
+    effects?.setAsh(true);
     ui.select(v);
     if (detailView) ui.setDetailView(detailView);
     globe.flyTo(v.la, v.lo, distance ? { distance } : {});
@@ -188,8 +198,19 @@ async function start() {
   ui = new UI({
     list,
     meta,
-    detailsPromise: Promise.resolve(details),
+    loadDetails,
     loadSummaries,
+    onWander: () => {
+      const curated = TOUR_CHAPTERS
+        .map((chapter) => list.find((v) => v.id === chapter.volcanoId))
+        .filter(Boolean);
+      const pool = curated.length ? curated : list.filter((v) => Number.isFinite(v.y) && v.y >= 1900);
+      if (!pool.length) return;
+      const v = pool[Math.floor(Math.random() * pool.length)];
+      select(v);
+      effects?.burstAt(v.la, v.lo);
+      ui.showToast(`随机发现：<b>${v.zh || v.n}</b> · ${Number.isFinite(v.y) ? v.y + ' 年喷发' : '年代不明'}，已记入护照`);
+    },
     onSelect: select,
     onClose: () => select(null),
     onLocate: (v) => globe.flyTo(v.la, v.lo),
@@ -238,6 +259,7 @@ async function start() {
   let pointerX = 0;
   let pointerY = 0;
   let pointerPending = false;
+  let lastPick = 0;
   canvas.addEventListener('pointerdown', (e) => {
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     canvas.classList.add('is-dragging');
@@ -282,11 +304,24 @@ async function start() {
   const hdBtn = document.getElementById('toggle-hd');
 
   rotateBtn.addEventListener('click', () => globe.setAutoRotate(!globe.controls.autoRotate));
+  let platesRequested = false;
+  const ensurePlates = async () => {
+    if (platesRequested) return;
+    platesRequested = true;
+    try {
+      await globe.loadPlates();
+      globe.setPlatesVisible(platesBtn.classList.contains('is-on'));
+    } catch (err) {
+      console.warn(err);
+      platesRequested = false;
+    }
+  };
   platesBtn.addEventListener('click', () => {
     const on = !platesBtn.classList.contains('is-on');
     platesBtn.classList.toggle('is-on', on);
     platesBtn.setAttribute('aria-pressed', String(on));
-    globe.setPlatesVisible(on);
+    if (on) ensurePlates();
+    else globe.setPlatesVisible(false);
   });
   resetBtn.addEventListener('click', () => {
     tour?.exit();
@@ -304,7 +339,7 @@ async function start() {
     globe.setHighDetail(!globe.hdEnabled);
   });
   const savedHd = localStorage.getItem('volcano-globe-hd');
-  globe.setHighDetail(savedHd === null ? globe.canUseHighDetail : savedHd === '1');
+  globe.setHighDetail(savedHd === '1');
 
   const cinemaBtn = document.getElementById('toggle-cinema');
   const syncCinema = () => {
@@ -436,7 +471,7 @@ async function start() {
     }
   };
 
-  ui.renderScrollStory(TOUR_CHAPTERS, details);
+  ui.renderScrollStory(TOUR_CHAPTERS, {});
   ui.renderFeaturedStories(TOUR_CHAPTERS);
   scrollStory = new ScrollStory({
     root: document.getElementById('story-scroll'),
@@ -469,9 +504,11 @@ async function start() {
       }
     }
     globe.update(dt);
+    effects?.update(dt, elapsed);
     layer.update(elapsed, dt);
-    if (pointerPending) {
+    if (pointerPending && elapsed - lastPick > 0.032) {
       pointerPending = false;
+      lastPick = elapsed;
       const idx = layer.pick(pointerX, pointerY);
       layer.setHover(idx);
       canvas.classList.toggle('is-pointer', idx >= 0);
@@ -483,6 +520,13 @@ async function start() {
     }
     globe.render();
   }
+
+  // 空闲后再预热详情数据：既不让首屏等待，也保证故事配图很快可用
+  const warmDetails = () => { loadDetails(); };
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((type) => {
+    window.addEventListener(type, warmDetails, { once: true, passive: true });
+  });
+  setTimeout(warmDetails, 6000);
 
   // 页面切到后台时停掉渲染，避免空转耗电；回到前台后重置时钟，防止 dt 突增造成跳变
   document.addEventListener('visibilitychange', () => {
@@ -504,6 +548,11 @@ async function start() {
   dataReady = true;
   hideLoading();
   animate();
+
+  // 特效模块在首帧后加载，不占用首屏带宽
+  import('./effects.js')
+    .then(({ createEffects }) => { effects = createEffects({ THREE, globe }); })
+    .catch((err) => console.warn(err));
 
   const initialParams = hashParams();
   const hasDeepLink = Boolean(initialParams.get('v') || initialParams.get('story'));

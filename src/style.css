@@ -2776,3 +2776,426 @@ body.is-presenting .tour-card {
     animation: none !important;
   }
 }
+
+
+/* ---------- 2.0 升级：响应式布局、词典与对比 ---------- */
+:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.glossary-item {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.glossary-item h4 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+.glossary-en {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+.glossary-item p {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #cbd5e6;
+}
+.shortcut-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #cbd5e6;
+}
+.shortcut-row kbd {
+  min-width: 38px;
+  padding: 4px 8px;
+  text-align: center;
+  font: 600 12px/1.2 inherit;
+  color: var(--text);
+  border: 1px solid var(--border-bright);
+  border-bottom-width: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.compare-distance {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 106, 61, 0.28);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: #ffd3c2;
+  font-size: 13px;
+}
+.compare-distance b {
+  font-size: 16px;
+}
+.compare-distance small {
+  margin-left: 8px;
+  color: var(--muted);
+}
+
+/* 桌面：控件与时间轴分区，不再互相盖住 */
+@media (min-width: 1281px) {
+  .controls {
+    left: 376px;
+    max-width: calc(100vw - 976px);
+    flex-wrap: nowrap;
+  }
+  .timeline {
+    left: auto;
+    right: 16px;
+    transform: none;
+    width: 560px;
+  }
+}
+@media (min-width: 901px) and (max-width: 1280px) {
+  .controls {
+    left: 376px;
+    bottom: 96px;
+    max-width: calc(100vw - 400px);
+  }
+  .timeline {
+    width: calc(100vw - 400px);
+    min-width: 360px;
+  }
+}
+/* 窄屏：顶栏改成两行，横向滚动而不是挤压换行；控件移到时间轴上方 */
+@media (max-width: 900px) {
+  :root { --topbar-h: 104px; }
+  .topbar {
+    height: auto;
+    min-height: var(--topbar-h);
+    padding: 8px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .topbar-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .topbar-actions::-webkit-scrollbar { display: none; }
+  .btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .controls {
+    left: 12px;
+    right: 12px;
+    bottom: 112px;
+    max-width: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .controls::-webkit-scrollbar { display: none; }
+  .timeline {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
+    min-width: 0;
+    transform: none;
+  }
+  .glossary-grid,
+  .shortcut-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .controls { bottom: 88px; }
+  .timeline { gap: 8px; padding: 8px 10px; }
+  .timeline-ticks { display: none; }
+}
+
+
+/* ---------- 2.2 升级：深度档案、每日发现与相似火山 ---------- */
+.detail-score {
+  display: inline-flex;
+  margin-top: 6px;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 158, 106, 0.32);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.daily-discovery {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.daily-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--text);
+}
+.daily-head small { font-size: 9px; color: var(--muted); }
+.daily-card {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  text-align: left;
+  cursor: default;
+}
+button.daily-card { cursor: pointer; transition: border-color .18s, background .18s; }
+button.daily-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+.daily-tag {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--accent-2);
+}
+.daily-card p { margin: 0; font-size: 11px; line-height: 1.65; color: #cbd5e6; }
+.daily-mystery b { display: block; font-size: 12px; line-height: 1.5; }
+.daily-mystery small { display: block; margin-top: 4px; font-size: 10px; color: var(--muted); }
+
+.archive-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(120deg, rgba(255,106,61,.10), rgba(91,143,255,.08));
+}
+.archive-lead p { flex: 1; min-width: 200px; margin: 0; font-size: 12px; line-height: 1.7; color: #cbd5e6; }
+.archive-chapter {
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255,255,255,.03);
+  overflow: hidden;
+}
+.archive-chapter summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.archive-chapter summary::-webkit-details-marker { display: none; }
+.archive-chapter summary span { font-size: 10px; color: var(--accent-2); white-space: nowrap; }
+.archive-chapter summary b { font-size: 14px; }
+.archive-chapter[open] summary { border-bottom: 1px solid var(--border); }
+.archive-chapter p { margin: 0; padding: 12px 14px 0; font-size: 12px; line-height: 1.85; color: #cbd5e6; }
+.archive-chapter .archive-insight {
+  padding-bottom: 14px;
+  color: #ffd3c2;
+  border-left: 2px solid var(--accent);
+  margin-left: 14px;
+  padding-left: 10px;
+}
+.monologue {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(91,143,255,.08);
+  font-style: italic;
+  line-height: 1.9;
+}
+.similar-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.similar-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255,255,255,.03);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .18s, transform .18s;
+}
+.similar-item:hover { border-color: var(--accent); transform: translateY(-1px); }
+.similar-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+.similar-item b { display: block; font-size: 12px; }
+.similar-item small { display: block; font-size: 10px; color: var(--muted); }
+@media (max-width: 720px) {
+  .similar-list { grid-template-columns: 1fr; }
+}
+
+
+/* ---------- 2.1 升级：护照、侦探挑战与发现卡 ---------- */
+.toast {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 12px 18px;
+  border: 1px solid rgba(255, 158, 106, 0.4);
+  border-radius: 12px;
+  background: rgba(18, 26, 44, 0.94);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(14px);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+  z-index: 30;
+  animation: toast-in 0.3s ease both;
+}
+.toast[hidden] { display: none; }
+.toast b { color: var(--accent-2); }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, -10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.passport-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: linear-gradient(120deg, rgba(255, 106, 61, 0.12), rgba(91, 143, 255, 0.08));
+}
+.passport-level {
+  flex: none;
+  width: 76px;
+  height: 76px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) 0 38%, rgba(255, 255, 255, 0.08) 38% 100%);
+  box-shadow: var(--glow);
+}
+.passport-level span {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: #0c121e;
+  font-size: 24px;
+  font-weight: 800;
+  color: #ffd3c2;
+}
+.passport-hero h3 { margin: 0 0 4px; font-size: 18px; }
+.passport-hero p { margin: 0; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.passport-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.passport-stat {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  text-align: center;
+}
+.passport-stat b {
+  display: block;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  color: #ffd3c2;
+}
+.passport-stat span { font-size: 11px; color: var(--muted); }
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.badge {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.badge.is-locked { opacity: 0.48; }
+.badge-head { display: flex; align-items: center; gap: 8px; }
+.badge-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: 14px;
+}
+.badge-head b { font-size: 13px; }
+.badge p { margin: 6px 0 8px; font-size: 11px; color: var(--muted); }
+.badge-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.badge-track i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.badge small { display: block; margin-top: 4px; font-size: 10px; color: var(--muted); }
+.passport-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+.quiz-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.quiz-progress i { flex: 1; height: 5px; border-radius: 5px; background: rgba(255,255,255,.08); overflow: hidden; }
+.quiz-progress i b { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.quiz-progress span { font-size: 12px; color: var(--muted); }
+.quiz-clues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.quiz-clue {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255,255,255,.03);
+}
+.quiz-clue span { display: block; font-size: 10px; color: var(--muted); }
+.quiz-clue b { font-size: 14px; }
+.quiz-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.quiz-option {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  color: var(--text);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .18s, background .18s, transform .18s;
+}
+.quiz-option:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.quiz-option.is-correct { border-color: #6fe0a8; background: rgba(111,224,168,.14); color: #bdf5d8; }
+.quiz-option.is-wrong { border-color: #ff6a5e; background: rgba(255,106,94,.12); color: #ffc4bf; }
+.quiz-option:disabled { cursor: default; }
+.quiz-feedback { margin-top: 14px; padding: 12px; border-radius: 10px; background: rgba(255,255,255,.04); font-size: 13px; line-height: 1.7; }
+.quiz-feedback b { color: var(--accent-2); }
+.quiz-feedback-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.quiz-score { text-align: center; padding: 18px 0; }
+.quiz-score b { display: block; font-size: 44px; color: #ffd3c2; }
+.quiz-score p { color: var(--muted); font-size: 13px; }
+@media (max-width: 720px) {
+  .passport-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .badge-grid, .quiz-clues, .quiz-options { grid-template-columns: 1fr; }
+  .passport-hero { gap: 12px; }
+}

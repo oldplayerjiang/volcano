@@ -62,6 +62,8 @@ export class Globe {
     this.postProcessingEnabled = !lowPower;
     this.postPixelRatioCap = lowPower ? 1 : 1.5;
     this.rendererPixelRatioCap = lowPower ? 1 : 2;
+    this._maxPostPixelRatio = this.postPixelRatioCap;
+    this._maxRendererPixelRatio = this.rendererPixelRatioCap;
     this.qualityTier = lowPower ? 'performance' : 'auto';
     this._frameSamples = [];
     this._autoDegraded = false;
@@ -156,38 +158,23 @@ export class Globe {
       settled = true;
       this.hooks.onReady?.();
     };
-    const manager = new THREE.LoadingManager(done);
-    manager.onError = (url) => console.warn('贴图加载失败：', url);
-    const loader = new THREE.TextureLoader(manager);
+    // 首屏只等 2K 地表贴图；法线、水体、云层、灯光和 4K/8K 地表在首帧后渐进补齐
+    const critical = new THREE.LoadingManager(done);
+    critical.onError = (url) => console.warn('贴图加载失败：', url);
     const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
 
-    const loadColor = (file) => {
-      const texture = loader.load(`${BASE}textures/${file}`);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = anisotropy;
-      return texture;
-    };
-
-    // 先加载 4K 保证首屏可用，8K 在后台异步替换，失败时继续保留 4K
-    this.textures['4k'] = loadColor('earth_4k.jpg');
-    this.currentColor = '4k';
-    this.hdEnabled = this.canUseHighDetail;
-
-    const normalMap = loader.load(`${BASE}textures/earth_normal_2048.jpg`);
-    normalMap.anisotropy = anisotropy;
-    const specularMap = loader.load(`${BASE}textures/earth_water_4k.webp`);
-    specularMap.anisotropy = anisotropy;
-    const cloudsMap = loader.load(`${BASE}textures/earth_clouds_4k.webp`);
-    cloudsMap.colorSpace = THREE.SRGBColorSpace;
-    cloudsMap.anisotropy = anisotropy;
+    const criticalTexture = new THREE.TextureLoader(critical).load(`${BASE}textures/earth_2k.jpg`);
+    criticalTexture.colorSpace = THREE.SRGBColorSpace;
+    criticalTexture.anisotropy = anisotropy;
+    this.textures['2k'] = criticalTexture;
+    this.currentColor = '2k';
+    this.hdEnabled = false;
 
     this.earth = new THREE.Mesh(
       new THREE.SphereGeometry(1, 128, 128),
       new THREE.MeshPhongMaterial({
-        map: this.textures['4k'],
-        normalMap,
+        map: criticalTexture,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        specularMap,
         specular: new THREE.Color(0x2b3d52),
         shininess: 16
       })
@@ -197,42 +184,34 @@ export class Globe {
     this.clouds = new THREE.Mesh(
       new THREE.SphereGeometry(1.012, 64, 64),
       new THREE.MeshLambertMaterial({
-        map: cloudsMap,
         transparent: true,
         opacity: 0.62,
         depthWrite: false
       })
     );
+    this.clouds.visible = false;
     this.clouds.renderOrder = 1;
     this.scene.add(this.clouds);
 
     // 第二层薄云：缓慢反向漂移，让云带具备层次但不抢地表细节
-    const cloudsHighMap = loader.load(`${BASE}textures/earth_clouds_4k.webp`);
-    cloudsHighMap.colorSpace = THREE.SRGBColorSpace;
-    cloudsHighMap.anisotropy = anisotropy;
-    cloudsHighMap.wrapS = THREE.RepeatWrapping;
-    cloudsHighMap.offset.x = 0.36;
     this.cloudsHigh = new THREE.Mesh(
       new THREE.SphereGeometry(1.0145, 64, 64),
       new THREE.MeshLambertMaterial({
-        map: cloudsHighMap,
         transparent: true,
         opacity: 0.12,
         depthWrite: false
       })
     );
+    this.cloudsHigh.visible = false;
     this.cloudsHigh.renderOrder = 1;
     this.scene.add(this.cloudsHigh);
 
     // 夜间城市灯光层：仅在背光半球显现，营造昼夜交界
-    const lightsMap = loader.load(`${BASE}textures/earth_lights_2048.png`);
-    lightsMap.colorSpace = THREE.SRGBColorSpace;
-    lightsMap.anisotropy = anisotropy;
     this.nightLights = new THREE.Mesh(
       new THREE.SphereGeometry(1.0008, 96, 96),
       new THREE.ShaderMaterial({
         uniforms: {
-          uLights: { value: lightsMap },
+          uLights: { value: null },
           uSunDir: { value: new THREE.Vector3(1, 0, 0) }
         },
         vertexShader: /* glsl */ `
@@ -263,10 +242,70 @@ export class Globe {
         depthWrite: false
       })
     );
+    this.nightLights.visible = false;
     this.nightLights.renderOrder = 1;
     this.scene.add(this.nightLights);
 
-    if (this.hdEnabled) this._loadHighDetail();
+    // 等首帧画完再加载细节贴图，避免与首屏争抢带宽
+    const scheduleEnhance = () => {
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => this._loadEnhancedTextures(), { timeout: 1500 });
+      } else {
+        setTimeout(() => this._loadEnhancedTextures(), 200);
+      }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(scheduleEnhance));
+  }
+
+  /** 首帧之后的渐进式贴图升级：4K 地表、法线、水体、云层和夜间灯光 */
+  _loadEnhancedTextures() {
+    if (this._enhancedStarted) return;
+    this._enhancedStarted = true;
+    const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const loader = new THREE.TextureLoader();
+    const load = (file, srgb, onLoad) => {
+      loader.load(
+        `${BASE}textures/${file}`,
+        (texture) => {
+          if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
+          texture.anisotropy = anisotropy;
+          onLoad(texture);
+        },
+        undefined,
+        () => console.warn(`贴图加载失败：${file}`)
+      );
+    };
+
+    load('earth_4k.jpg', true, (texture) => {
+      this.textures['4k'] = texture;
+      if (this.currentColor === '2k') this._applyColorTexture('4k');
+    });
+    load('earth_normal_2048.jpg', false, (texture) => {
+      this.earth.material.normalMap = texture;
+      this.earth.material.needsUpdate = true;
+    });
+    load('earth_water_4k.webp', false, (texture) => {
+      this.earth.material.specularMap = texture;
+      this.earth.material.needsUpdate = true;
+    });
+    load('earth_clouds_2k.webp', true, (texture) => {
+      this.clouds.material.map = texture;
+      this.clouds.material.needsUpdate = true;
+      this.clouds.visible = true;
+      // 第二层云共用同一张源贴图，只改偏移，避免第二次下载/解码 4K 云图
+      const high = texture.clone();
+      high.wrapS = THREE.RepeatWrapping;
+      high.offset.x = 0.36;
+      high.needsUpdate = true;
+      this.cloudsHigh.material.map = high;
+      this.cloudsHigh.material.needsUpdate = true;
+      this.cloudsHigh.visible = true;
+    });
+    load('earth_lights_2048.png', true, (texture) => {
+      this.nightLights.material.uniforms.uLights.value = texture;
+      this.nightLights.material.needsUpdate = true;
+      this.nightLights.visible = true;
+    });
   }
 
   _applyColorTexture(key) {
@@ -532,23 +571,33 @@ export class Globe {
     return this.postProcessingEnabled;
   }
 
-  /** 首屏采样帧耗时，持续过慢时自动降级到性能渲染，不改动用户手动选择 */
+  /** 按实测帧耗时动态升降渲染分辨率；持续过慢才关闭后处理 */
   autoDegrade(dt) {
-    if (this.qualityTier !== 'auto' || this._autoDegraded || !this.composer) return false;
+    if (this.qualityTier !== 'auto' || !this.composer) return false;
     this._frameSamples.push(dt);
-    if (this._frameSamples.length < 120) return false;
+    if (this._frameSamples.length < 60) return false;
     const avg = this._frameSamples.reduce((a, b) => a + b, 0) / this._frameSamples.length;
     this._frameSamples = [];
-    if (avg <= 0.034) return false;
-    this.qualityTier = 'performance';
-    this._autoDegraded = true;
-    this.postPixelRatioCap = 1;
-    this.rendererPixelRatioCap = 1;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
-    this.enablePostProcessing(false);
-    this.resize();
-    console.warn('检测到帧率偏低，已自动切换到性能渲染模式。');
-    return true;
+    if (avg > 0.026 && this.postPixelRatioCap > 1) {
+      this.postPixelRatioCap = Math.max(1, this.postPixelRatioCap - 0.25);
+      this.rendererPixelRatioCap = Math.max(1, this.rendererPixelRatioCap - 0.25);
+      this.resize();
+      return true;
+    }
+    if (avg > 0.034 && this.postProcessingEnabled) {
+      this.qualityTier = 'performance';
+      this._autoDegraded = true;
+      this.enablePostProcessing(false);
+      this.resize();
+      console.warn('检测到帧率偏低，已自动切换到性能渲染模式。');
+      return true;
+    }
+    if (avg < 0.014 && this.postPixelRatioCap < this._maxPostPixelRatio) {
+      this.postPixelRatioCap = Math.min(this._maxPostPixelRatio, this.postPixelRatioCap + 0.25);
+      this.rendererPixelRatioCap = Math.min(this._maxRendererPixelRatio, this.rendererPixelRatioCap + 0.25);
+      this.resize();
+    }
+    return false;
   }
 
   /** 首屏由远及近的开场运镜；尊重 reduced-motion */
