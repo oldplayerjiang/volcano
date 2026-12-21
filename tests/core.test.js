@@ -8,6 +8,7 @@ import { buildQuiz } from '../src/quiz.js';
 import { ARCHIVES, MYSTERIES, getArchive, getDailyMystery } from '../src/narrative.js';
 import { TRIVIA, getDailyTrivia, getRandomTrivia } from '../src/trivia.js';
 import { activityScore, formatDistance, regionPulse, similarVolcanoes } from '../src/metrics.js';
+import { GAME_CONFIG, BEST_KEY, circleRectHit, createGameState, difficultyAt, loadBest, saveBest, stepGame } from '../src/game.js';
 
 describe('坐标工具', () => {
   it('同一点距离为零', () => {
@@ -184,5 +185,108 @@ describe('火山数据完整性', () => {
       expect(v.lo).toBeLessThanOrEqual(180);
       expect(v.zh || v.n).toBeTruthy();
     }
+  });
+});
+
+describe('熔岩逃生 · 核心逻辑', () => {
+  const fixedRandom = () => 0.5;
+
+  it('初始状态正确', () => {
+    const s = createGameState(fixedRandom);
+    expect(s.status).toBe('ready');
+    expect(s.lives).toBe(GAME_CONFIG.startLives);
+    expect(s.playerX).toBe(GAME_CONFIG.width / 2);
+    expect(s.score).toBe(0);
+    expect(s.hazards).toEqual([]);
+  });
+
+  it('圆与矩形碰撞判定', () => {
+    expect(circleRectHit(25, 20, 5, 0, 0, 50, 30)).toBe(true);
+    expect(circleRectHit(100, 20, 5, 0, 0, 50, 30)).toBe(false);
+    expect(circleRectHit(0, 0, 3, 0, 0, 50, 30)).toBe(true);
+  });
+
+  it('难度随时间上升并封顶', () => {
+    expect(difficultyAt(0)).toBe(1);
+    expect(difficultyAt(GAME_CONFIG.rampSeconds)).toBe(2);
+    expect(difficultyAt(100000)).toBe(3.2);
+  });
+
+  it('未开始时不推进', () => {
+    const s = createGameState(fixedRandom);
+    const ev = stepGame(s, 0.05, { left: true });
+    expect(ev).toEqual([]);
+    expect(s.playerX).toBe(GAME_CONFIG.width / 2);
+  });
+
+  it('玩家按键左右移动且不越界', () => {
+    const s = createGameState(fixedRandom);
+    s.status = 'playing';
+    stepGame(s, 0.05, { left: true });
+    expect(s.playerX).toBeLessThan(GAME_CONFIG.width / 2);
+    const s2 = createGameState(fixedRandom);
+    s2.status = 'playing';
+    for (let i = 0; i < 100; i += 1) stepGame(s2, 0.05, { left: true });
+    expect(s2.playerX).toBe(GAME_CONFIG.player.w / 2);
+  });
+
+  it('指针目标优先于按键', () => {
+    const s = createGameState(fixedRandom);
+    s.status = 'playing';
+    stepGame(s, 0.05, { left: true, targetX: GAME_CONFIG.width - 40 });
+    expect(s.playerX).toBeGreaterThan(GAME_CONFIG.width / 2);
+  });
+
+  it('接住样本得分并累积连击', () => {
+    const s = createGameState(fixedRandom);
+    s.status = 'playing';
+    const py = GAME_CONFIG.player.y + 5;
+    s.samples.push({ x: s.playerX, y: py, r: 6, vy: 0, rot: 0 });
+    const ev = stepGame(s, 0.02, {});
+    const collect = ev.find((e) => e.type === 'collect');
+    expect(collect).toBeTruthy();
+    expect(s.collected).toBe(1);
+    expect(s.combo).toBe(1);
+    expect(s.score).toBeGreaterThanOrEqual(100);
+  });
+
+  it('连击窗口过期后清零', () => {
+    const s = createGameState(fixedRandom);
+    s.status = 'playing';
+    s.combo = 3;
+    s.comboTimer = 0.01;
+    stepGame(s, 0.05, {});
+    expect(s.combo).toBe(0);
+  });
+
+  it('撞击火山弹扣血并进入无敌', () => {
+    const s = createGameState(fixedRandom);
+    s.status = 'playing';
+    const py = GAME_CONFIG.player.y + 5;
+    s.hazards.push({ x: s.playerX, y: py, r: 8, vy: 0, drift: 0, rot: 0 });
+    const ev = stepGame(s, 0.02, {});
+    expect(ev.some((e) => e.type === 'hit')).toBe(true);
+    expect(s.lives).toBe(GAME_CONFIG.startLives - 1);
+    expect(s.invulnTimer).toBeGreaterThan(0);
+  });
+
+  it('生命耗尽后结束', () => {
+    const s = createGameState(fixedRandom);
+    s.status = 'playing';
+    s.lives = 1;
+    const py = GAME_CONFIG.player.y + 5;
+    s.hazards.push({ x: s.playerX, y: py, r: 8, vy: 0, drift: 0, rot: 0 });
+    const ev = stepGame(s, 0.02, {});
+    expect(s.status).toBe('over');
+    expect(ev.some((e) => e.type === 'over')).toBe(true);
+  });
+
+  it('最高分存取', () => {
+    const mem = new Map();
+    const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+    expect(loadBest(storage)).toBe(0);
+    saveBest(1234.7, storage);
+    expect(mem.get(BEST_KEY)).toBe('1234');
+    expect(loadBest(storage)).toBe(1234);
   });
 });

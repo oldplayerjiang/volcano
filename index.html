@@ -75,6 +75,7 @@
             ✦ 随机奇遇
           </button>
           <button id="btn-quiz" class="btn btn-ghost" type="button" title="火山侦探线索推理挑战">侦探</button>
+          <button id="btn-game" class="btn btn-ghost" type="button" title="熔岩逃生：躲避火山弹、收集科考样本的街机小游戏">逃生</button>
           <button id="btn-passport" class="btn btn-ghost btn-passport-pill" type="button" title="我的探索足迹与成就徽章">
             <span>护照</span>
             <em id="passport-lvl-badge">Lv.1</em>
@@ -401,6 +402,37 @@
             <button class="icon-btn" id="quiz-close" type="button" aria-label="关闭">×</button>
           </header>
           <div class="data-body" id="quiz-body"></div>
+        </div>
+      </div>
+
+      <div class="data-modal game-modal" id="game-modal" hidden>
+        <div class="data-dialog game-dialog" role="dialog" aria-modal="true" aria-label="熔岩逃生小游戏">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">LAVA RUN · 熔岩逃生</span>
+              <h2>躲避火山弹，收集科考样本</h2>
+              <p>← → / A D 或按住屏幕左右拖动；接住蓝色样本累积连击，撞上熔岩弹会损失生命</p>
+            </div>
+            <button class="icon-btn" id="game-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="game-hud" aria-live="polite">
+            <div class="game-hud-item"><span>生命</span><b id="game-lives">♥♥♥</b></div>
+            <div class="game-hud-item"><span>得分</span><b id="game-score">0</b></div>
+            <div class="game-hud-item"><span>连击</span><b id="game-combo">—</b></div>
+            <div class="game-hud-item"><span>最高</span><b id="game-best">0</b></div>
+          </div>
+          <div class="game-stage" id="game-stage">
+            <canvas id="game-canvas" width="760" height="460" aria-label="熔岩逃生游戏画面"></canvas>
+            <div class="game-overlay" id="game-overlay">
+              <div class="game-overlay-card">
+                <span class="game-overlay-kicker" id="game-overlay-kicker">观测任务 01</span>
+                <h3 id="game-overlay-title">熔岩逃生</h3>
+                <p id="game-overlay-desc">在火山喷发区驾驶观测车，接住科考样本、避开坠落的火山弹。坚持越久，威胁等级越高。</p>
+                <button class="btn btn-primary game-start" id="game-start" type="button">开始逃生</button>
+                <p class="game-overlay-hint">空格 / 回车开始 · ← → 或 A D 移动 · 也可按住画面拖动</p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

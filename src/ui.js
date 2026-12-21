@@ -29,6 +29,7 @@ import { platformLinks, satelliteLinks, curatedLinks } from './links.js';
 import { TIMELINE_EVENTS, getVolcanoStory } from './stories.js';
 import { VEI_SPECS, getWindBelt, buildTectonicSvg } from './geophysics.js';
 import { buildScaleSkylineSvg } from './skyline.js';
+import { LavaRunGame } from './game.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -111,6 +112,8 @@ export class UI {
     onRadarArcs,
     onCompareArc,
     getCommands,
+    getAudio,
+    onGameEvent,
     meta
   }) {
     this.list = list;
@@ -143,6 +146,8 @@ export class UI {
     this.onRadarArcs = onRadarArcs || null;
     this.onCompareArc = onCompareArc || null;
     this.getCommands = getCommands || (() => []);
+    this.getAudio = getAudio || (() => null);
+    this.onGameEvent = onGameEvent || null;
     this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
     this.loadDetails = loadDetails || (() => Promise.resolve({}));
@@ -236,8 +241,36 @@ export class UI {
       tourPrev: document.getElementById('tour-prev'),
       tourNext: document.getElementById('tour-next'),
       timelineEvents: document.getElementById('timeline-events'),
-      timelineWindow: document.getElementById('timeline-window')
+      timelineWindow: document.getElementById('timeline-window'),
+      gameModal: document.getElementById('game-modal'),
+      gameCanvas: document.getElementById('game-canvas'),
+      gameStage: document.getElementById('game-stage'),
+      gameOverlay: document.getElementById('game-overlay'),
+      gameKicker: document.getElementById('game-overlay-kicker'),
+      gameOverlayTitle: document.getElementById('game-overlay-title'),
+      gameOverlayDesc: document.getElementById('game-overlay-desc'),
+      gameStart: document.getElementById('game-start')
     };
+
+    this.game = new LavaRunGame({
+      canvas: this.el.gameCanvas,
+      hud: {
+        lives: document.getElementById('game-lives'),
+        score: document.getElementById('game-score'),
+        combo: document.getElementById('game-combo'),
+        best: document.getElementById('game-best')
+      },
+      overlay: {
+        root: this.el.gameOverlay,
+        kicker: this.el.gameKicker,
+        title: this.el.gameOverlayTitle,
+        desc: this.el.gameOverlayDesc,
+        start: this.el.gameStart
+      },
+      getAudio: () => this.getAudio?.(),
+      reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+      onEvent: (ev) => this._onGameEvent(ev)
+    });
 
     const countries = [...new Set(this.list.map((v) => v.c).filter(Boolean))]
       .map((c) => [c, tCountry(c)])
@@ -543,6 +576,10 @@ export class UI {
     document.getElementById('toggle-audio')?.addEventListener('click', () => this.onAudioToggle?.());
     document.getElementById('btn-wander')?.addEventListener('click', () => this.onWander?.());
     document.getElementById('btn-quiz')?.addEventListener('click', () => this.openQuiz());
+    document.getElementById('btn-game')?.addEventListener('click', () => this.openGame());
+    document.getElementById('game-close')?.addEventListener('click', () => this.closeGame());
+    this.el.gameStart?.addEventListener('click', () => this.game?.start());
+    this.el.gameOverlay?.addEventListener('click', (e) => { if (e.target === this.el.gameOverlay) this.game?.start(); });
     document.getElementById('btn-passport')?.addEventListener('click', () => this.openPassport());
     document.getElementById('btn-glossary')?.addEventListener('click', () => this.openGlossary());
     document.getElementById('btn-insights').addEventListener('click', () => this.openDataModal());
@@ -657,6 +694,7 @@ export class UI {
       if (e.key === 'Escape') {
         const terrainModal = document.getElementById('terrain-modal');
         if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
+        else if (el.gameModal && !el.gameModal.hidden) this.closeGame();
         else if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
         else if (el.tourCard && !el.tourCard.hidden) this.onTourClose?.();
         else if (el.archiveModal && !el.archiveModal.hidden) this._closeModal(el.archiveModal);
@@ -687,7 +725,9 @@ export class UI {
         const terrainModal = document.getElementById('terrain-modal');
         const dialog = el.cmdModal && !el.cmdModal.hidden
           ? el.cmdModal.querySelector('.cmd-dialog')
-          : !el.modal.hidden
+          : el.gameModal && !el.gameModal.hidden
+            ? el.gameModal.querySelector('.game-dialog')
+            : !el.modal.hidden
             ? el.modal
             : el.archiveModal && !el.archiveModal.hidden
               ? el.archiveModal.querySelector('.data-dialog')
@@ -1587,6 +1627,39 @@ export class UI {
       this._renderPassport();
       this.showToast('火山探索护照已重置');
     }
+  }
+
+  /* ---------- 熔岩逃生小游戏 ---------- */
+
+  openGame() {
+    const el = this.el;
+    if (!el.gameModal) return;
+    // 与其它弹窗互斥，避免输入/焦点冲突
+    if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
+    if (el.glossaryModal && !el.glossaryModal.hidden) this._closeModal(el.glossaryModal);
+    if (el.dataModal && !el.dataModal.hidden) this._closeModal(el.dataModal);
+    if (el.quizModal && !el.quizModal.hidden) this._closeModal(el.quizModal);
+    this._trackModalFocus(el.gameModal);
+    el.gameModal.hidden = false;
+    this.game._showOverlay('ready');
+    this.game.activate();
+    this.el.gameStart?.focus();
+  }
+
+  closeGame() {
+    const el = this.el;
+    if (!el.gameModal || el.gameModal.hidden) return;
+    this.game?.deactivate();
+    this._closeModal(el.gameModal);
+  }
+
+  _onGameEvent(ev) {
+    if (ev.type === 'playing') {
+      this.game?._hideOverlay();
+    } else if (ev.type === 'over') {
+      this.game?._showOverlay('over', ev);
+    }
+    this.onGameEvent?.(ev);
   }
 
   openQuiz() {

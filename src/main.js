@@ -513,6 +513,12 @@ async function start() {
       if (!compareArcActive) globe.setConnectionArcs(arcs);
     },
     onCompareArc: (a, b) => showCompareArc(a, b),
+    getAudio: () => ambient,
+    onGameEvent: (ev) => {
+      if (ev.type === 'over' && ev.score > 0) {
+        ui.showToast('熔岩逃生结束 · 得分 <b>' + ev.score + '</b> · 最高 <b>' + ev.best + '</b>');
+      }
+    },
     getCommands: () => [
       {
         label: '切换至「黑曜地幔透视」星球透镜 (Magma X-Ray)',
@@ -574,6 +580,12 @@ async function start() {
         desc: '根据构造带、类型、高程与纪元线索完成 5 题挑战',
         keywords: 'quiz detective 侦探 挑战 答题',
         run: () => ui.openQuiz()
+      },
+      {
+        label: '开始熔岩逃生小游戏',
+        desc: '驾驶观测车躲避火山弹、接住科考样本，挑战连击与最高分',
+        keywords: 'game lava run 小游戏 逃生 街机 躲避',
+        run: () => ui.openGame()
       },
       {
         label: '打开我的火山探索护照',
