@@ -95,8 +95,26 @@ loadingFallbackTimer = setTimeout(() => {
   hideLoading();
 }, 15000);
 
+/** 将顶栏真实高度写入 CSS 变量，避免窄屏下 height:auto 时定位元素被遮挡 */
+function syncTopbarHeight() {
+  const topbar = document.querySelector('.topbar');
+  if (!topbar) return;
+  const h = Math.round(topbar.getBoundingClientRect().height);
+  if (h > 0) document.documentElement.style.setProperty('--topbar-live-h', `${h}px`);
+}
+
+// 顶栏内容可能异步变化（字体/文案），用 ResizeObserver 持续同步真实高度
+if (typeof ResizeObserver !== 'undefined') {
+  const topbarEl = document.querySelector('.topbar');
+  if (topbarEl) {
+    const topbarObserver = new ResizeObserver(() => syncTopbarHeight());
+    topbarObserver.observe(topbarEl);
+  }
+}
+
 /** 根据左侧抽屉收起状态与右侧详情面板可见度，动态对齐地球视觉中心 */
 function updateLayout(immediate = false) {
+  syncTopbarHeight();
   const w = window.innerWidth;
   if (w <= 900) {
     globe.setViewShift(0, immediate);
@@ -195,6 +213,8 @@ async function start() {
       simBannerSub.textContent = `${simulator.wind.name} · 影响圈 ${simulator.spec.radiiKm.join(' / ')} km（教学推演 · 非实时预测）`;
     }
     globe.flyTo(volcano.la, volcano.lo, { distance: Math.max(globe.distance, 2.38), duration: 1350 });
+    // 通过热点/命令面板启动推演时，同步刷新地物理面板的按钮状态
+    if (ui?.currentV && ui.detailView === 'geophysics') ui.setDetailView('geophysics');
   }
 
   document.getElementById('sim-banner-stop')?.addEventListener('click', () => {
@@ -246,8 +266,17 @@ async function start() {
       btn.classList.toggle('is-on', presenting);
       btn.setAttribute('aria-pressed', String(presenting));
     }
+    // 演示模式下隐藏的控件不应进入 Tab 序列或被屏幕阅读器朗读
+    document.querySelectorAll('.topbar, .sidebar, .controls, .detail').forEach((el) => {
+      el.inert = presenting;
+      if (presenting) el.setAttribute('aria-hidden', 'true');
+      else el.removeAttribute('aria-hidden');
+    });
     const exit = document.getElementById('present-exit');
-    if (exit) exit.hidden = !presenting;
+    if (exit) {
+      exit.hidden = !presenting;
+      if (presenting) exit.focus();
+    }
     writeHash({ mode: presenting ? 'present' : null });
     if (presenting && !tour?.active) tour?.start();
   }
@@ -563,6 +592,8 @@ async function start() {
   });
 
   layer.onVisibilityChange = (count) => ui.setVisibleTelemetry(count);
+  // 筛选导致选中火山被隐藏时，统一关闭详情面板与标签，避免状态不一致
+  layer.onSelectionCleared = () => select(null);
   ui.setVisibleTelemetry(layer.visibleCount);
 
   const recent = list.filter((v) => v.y !== null && v.y >= 2000).length;
@@ -732,6 +763,11 @@ async function start() {
 
   function setTimelineYear(year, fromPlay = false, syncLayer = true) {
     const y = Math.round(year);
+    if (Number(timelineRange.value) === y && !fromPlay) {
+      // 值未变化；但同步播放手动拖动时仍需停止
+      if (!fromPlay && timelinePlaying) stopTimeline();
+      return;
+    }
     timelineRange.value = String(y);
     timelineYear.textContent = String(y);
     if (syncLayer) layer.setTimeYear(y >= MAX_YEAR ? null : y);
@@ -743,9 +779,11 @@ async function start() {
     timelinePlay.setAttribute('aria-label', '播放时间轴');
     timelinePlay.classList.remove('is-playing');
   }
+  let timelinePending = false;
   timelineRange.addEventListener('input', () => {
     tour?.exit();
-    setTimelineYear(Number(timelineRange.value));
+    // 拖动时按帧合并，避免高频 input 触发全量可见性重算
+    timelinePending = true;
   });
   timelinePlay.addEventListener('click', () => {
     if (timelinePlaying) { stopTimeline(); return; }
@@ -808,6 +846,8 @@ async function start() {
       layer.setHighlightYear(null);
       ui.hideTour();
       setTimelineYear(MAX_YEAR);
+      // 退出导览后清空 story/mode，避免刷新或分享时重新进入导览
+      writeHash({ story: null, mode: presenting ? 'present' : null });
     }
   };
 
@@ -828,11 +868,16 @@ async function start() {
   let rafId = 0;
   let elapsed = 0;
   let lastAltKm = -1;
+  let lastTelemetryCoords = '';
   function animate() {
     rafId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.1);
     elapsed += dt;
     if (globe.autoDegrade(dt)) syncCinema();
+    if (timelinePending) {
+      timelinePending = false;
+      setTimelineYear(Number(timelineRange.value));
+    }
     if (timelinePlaying) {
       timelineAcc += dt;
       while (timelineAcc >= 0.12) {
@@ -866,18 +911,23 @@ async function start() {
       if (idx >= 0) {
         const hv = list[idx];
         ui.showTooltip(hv, pointerX, pointerY);
-        if (telemetryCoordsEl) telemetryCoordsEl.textContent = formatTelemetryCoords(hv.la, hv.lo);
+        if (telemetryCoordsEl) {
+          const txt = formatTelemetryCoords(hv.la, hv.lo);
+          if (txt !== lastTelemetryCoords) { telemetryCoordsEl.textContent = txt; lastTelemetryCoords = txt; }
+        }
       } else {
         ui.hideTooltip();
         if (telemetryCoordsEl) {
           const hit = globe.screenToLatLon(pointerX, pointerY);
-          if (hit) telemetryCoordsEl.textContent = formatTelemetryCoords(hit.lat, hit.lon);
+          if (hit) {
+            const txt = formatTelemetryCoords(hit.lat, hit.lon);
+            if (txt !== lastTelemetryCoords) { telemetryCoordsEl.textContent = txt; lastTelemetryCoords = txt; }
+          }
         }
       }
     }
-    if (layer.selectedIndex >= 0) {
-      ui.updateLabel(pos, layer.getScreenPosition(layer.selectedIndex, pos));
-    }
+    const labelVisible = layer.selectedIndex >= 0 ? layer.getScreenPosition(layer.selectedIndex, pos) : null;
+    ui.updateLabel(pos, labelVisible);
     globe.render();
   }
 

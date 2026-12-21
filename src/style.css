@@ -17,6 +17,7 @@
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.68);
   --glow: 0 0 28px rgba(255, 90, 40, 0.26);
   --topbar-h: 66px;
+  --topbar-live-h: var(--topbar-h); /* 顶栏真实高度，由 JS 同步；定位元素用它避免窄屏遮挡 */
   --font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif;
   --font-sans: 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Noto Sans SC', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, monospace;
@@ -299,7 +300,7 @@ body.intro-playing .brand-text p {
 .sidebar,
 .detail {
   position: absolute;
-  top: calc(var(--topbar-h) + 8px);
+  top: calc(var(--topbar-live-h) + 8px);
   bottom: 16px;
   display: flex;
   flex-direction: column;
@@ -832,7 +833,8 @@ body.intro-playing .brand-text p {
   border-radius: 8px;
   background: rgba(8, 12, 20, 0.92);
   font-size: 12.5px;
-  transform: translate(-50%, calc(-100% - 14px));
+  transform: translate3d(var(--x, 0px), var(--y, 0px), 0) translate(-50%, calc(-100% - 14px));
+  will-change: transform;
 }
 
 .tooltip small {
@@ -847,7 +849,8 @@ body.intro-playing .brand-text p {
   background: rgba(8, 12, 20, 0.86);
   font-size: 13px;
   font-weight: 600;
-  transform: translate(-50%, calc(-100% - 18px));
+  transform: translate3d(var(--x, 0px), var(--y, 0px), 0) translate(-50%, calc(-100% - 18px));
+  will-change: transform;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
@@ -3357,7 +3360,7 @@ button.daily-card:hover { border-color: var(--accent); background: var(--accent-
 .sim-banner,
 .arc-banner {
   position: absolute;
-  top: calc(var(--topbar-h) + 12px);
+  top: calc(var(--topbar-live-h) + 12px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
@@ -4110,7 +4113,7 @@ body {
 /* 奇观直达胶囊坞 */
 .hotspot-bar {
   position: absolute;
-  top: calc(var(--topbar-h) + 8px);
+  top: calc(var(--topbar-live-h) + 8px);
   left: var(--corridor-left);
   right: var(--corridor-right);
   z-index: 4;
@@ -4522,14 +4525,14 @@ body {
 /* 模拟横幅与通知提示在奇观坞下方安全避让，并与自由画布光轴严格同轴 */
 .sim-banner,
 .arc-banner {
-  top: calc(var(--topbar-h) + 44px);
+  top: calc(var(--topbar-live-h) + 44px);
   left: calc(var(--corridor-left) + (100vw - var(--corridor-left) - var(--corridor-right)) / 2);
   max-width: calc(100vw - var(--corridor-left) - var(--corridor-right) - 12px);
   transition: left 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), max-width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .toast {
-  top: calc(var(--topbar-h) + 44px);
+  top: calc(var(--topbar-live-h) + 44px);
   left: calc(var(--corridor-left) + (100vw - var(--corridor-left) - var(--corridor-right)) / 2);
   max-width: min(460px, calc(100vw - var(--corridor-left) - var(--corridor-right) - 16px));
   padding: 9px 16px;
@@ -4541,7 +4544,7 @@ body {
 }
 .sim-banner:not([hidden]) ~ .toast,
 .arc-banner:not([hidden]) ~ .toast {
-  top: calc(var(--topbar-h) + 94px);
+  top: calc(var(--topbar-live-h) + 94px);
 }
 
 body.story-scroll-active .hotspot-bar,
@@ -4583,7 +4586,7 @@ body.is-presenting .orbital-telemetry {
   .hotspot-bar {
     left: 10px;
     right: 10px;
-    top: calc(var(--topbar-h) + 8px);
+    top: calc(var(--topbar-live-h) + 8px);
     justify-content: flex-start;
     flex-wrap: nowrap;
     overflow-x: auto;

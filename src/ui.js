@@ -309,11 +309,30 @@ export class UI {
       searchTimer = setTimeout(() => this.renderList(), 120);
     });
 
+    const activateTab = (tab) => {
+      this.tab = tab.dataset.tab;
+      for (const t of el.tabs) {
+        const on = t === tab;
+        t.classList.toggle('is-active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+      }
+      this.renderList();
+    };
     for (const tab of el.tabs) {
-      tab.addEventListener('click', () => {
-        this.tab = tab.dataset.tab;
-        for (const t of el.tabs) t.classList.toggle('is-active', t === tab);
-        this.renderList();
+      tab.addEventListener('click', () => activateTab(tab));
+      tab.addEventListener('keydown', (e) => {
+        const i = el.tabs.indexOf(tab);
+        let next = -1;
+        if (e.key === 'ArrowRight') next = (i + 1) % el.tabs.length;
+        else if (e.key === 'ArrowLeft') next = (i - 1 + el.tabs.length) % el.tabs.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = el.tabs.length - 1;
+        if (next >= 0) {
+          e.preventDefault();
+          activateTab(el.tabs[next]);
+          el.tabs[next].focus();
+        }
       });
     }
 
@@ -510,6 +529,7 @@ export class UI {
         this._executeCommandItem(this.cmdItems[this.cmdIndex]);
       } else if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         this.closeCommandPalette();
       }
     });
@@ -526,23 +546,23 @@ export class UI {
     document.getElementById('btn-passport')?.addEventListener('click', () => this.openPassport());
     document.getElementById('btn-glossary')?.addEventListener('click', () => this.openGlossary());
     document.getElementById('btn-insights').addEventListener('click', () => this.openDataModal());
-    document.getElementById('data-close').addEventListener('click', () => { el.dataModal.hidden = true; });
-    document.getElementById('glossary-close')?.addEventListener('click', () => { el.glossaryModal.hidden = true; });
-    document.getElementById('passport-close')?.addEventListener('click', () => { el.passportModal.hidden = true; });
-    document.getElementById('quiz-close')?.addEventListener('click', () => { el.quizModal.hidden = true; });
-    document.getElementById('archive-close')?.addEventListener('click', () => { el.archiveModal.hidden = true; });
+    document.getElementById('data-close').addEventListener('click', () => this._closeModal(el.dataModal));
+    document.getElementById('glossary-close')?.addEventListener('click', () => this._closeModal(el.glossaryModal));
+    document.getElementById('passport-close')?.addEventListener('click', () => this._closeModal(el.passportModal));
+    document.getElementById('quiz-close')?.addEventListener('click', () => this._closeModal(el.quizModal));
+    document.getElementById('archive-close')?.addEventListener('click', () => this._closeModal(el.archiveModal));
 
     el.glossaryModal?.addEventListener('click', (e) => {
-      if (e.target === el.glossaryModal) el.glossaryModal.hidden = true;
+      if (e.target === el.glossaryModal) this._closeModal(el.glossaryModal);
     });
     el.passportModal?.addEventListener('click', (e) => {
-      if (e.target === el.passportModal) el.passportModal.hidden = true;
+      if (e.target === el.passportModal) this._closeModal(el.passportModal);
     });
     el.quizModal?.addEventListener('click', (e) => {
-      if (e.target === el.quizModal) el.quizModal.hidden = true;
+      if (e.target === el.quizModal) this._closeModal(el.quizModal);
     });
     el.archiveModal?.addEventListener('click', (e) => {
-      if (e.target === el.archiveModal) el.archiveModal.hidden = true;
+      if (e.target === el.archiveModal) this._closeModal(el.archiveModal);
     });
 
     el.passportBody?.addEventListener('click', (e) => this._onPassportAction(e));
@@ -575,7 +595,7 @@ export class UI {
       if (dot) this.onTourStep?.(Number(dot.dataset.tourStep));
     });
     el.dataModal.addEventListener('click', (e) => {
-      if (e.target === el.dataModal) el.dataModal.hidden = true;
+      if (e.target === el.dataModal) this._closeModal(el.dataModal);
     });
     el.dataBody.addEventListener('change', (e) => {
       const side = e.target.dataset.compare;
@@ -588,7 +608,7 @@ export class UI {
       if (scatterPt) {
         const v = this.list.find((item) => item.id === scatterPt.dataset.jumpVolcano);
         if (v) {
-          el.dataModal.hidden = true;
+          this._closeModal(el.dataModal);
           this.onSelect(v);
         }
         return;
@@ -597,7 +617,7 @@ export class UI {
         const a = this.list.find((v) => v.id === this.compareIds[0]);
         const b = this.list.find((v) => v.id === this.compareIds[1]);
         if (a && b && a.id !== b.id) {
-          el.dataModal.hidden = true;
+          this._closeModal(el.dataModal);
           this.onCompareArc?.(a, b);
         }
       }
@@ -639,11 +659,11 @@ export class UI {
         if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
         else if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
         else if (el.tourCard && !el.tourCard.hidden) this.onTourClose?.();
-        else if (el.archiveModal && !el.archiveModal.hidden) el.archiveModal.hidden = true;
-        else if (el.quizModal && !el.quizModal.hidden) el.quizModal.hidden = true;
-        else if (el.passportModal && !el.passportModal.hidden) el.passportModal.hidden = true;
-        else if (el.glossaryModal && !el.glossaryModal.hidden) el.glossaryModal.hidden = true;
-        else if (!el.dataModal.hidden) el.dataModal.hidden = true;
+        else if (el.archiveModal && !el.archiveModal.hidden) this._closeModal(el.archiveModal);
+        else if (el.quizModal && !el.quizModal.hidden) this._closeModal(el.quizModal);
+        else if (el.passportModal && !el.passportModal.hidden) this._closeModal(el.passportModal);
+        else if (el.glossaryModal && !el.glossaryModal.hidden) this._closeModal(el.glossaryModal);
+        else if (!el.dataModal.hidden) this._closeModal(el.dataModal);
         else if (!el.modal.hidden) this.closeVideoModal();
         else if (this.detailOpen) this.onClose();
         return;
@@ -656,8 +676,8 @@ export class UI {
         } else {
           document.body.classList.remove('drawer-collapsed');
           this.onLayoutChange?.();
-          el.dataModal.hidden = true;
-          if (el.glossaryModal) el.glossaryModal.hidden = true;
+          if (!el.dataModal.hidden) this._closeModal(el.dataModal);
+          if (el.glossaryModal && !el.glossaryModal.hidden) this._closeModal(el.glossaryModal);
           el.search.focus();
         }
         return;
@@ -702,6 +722,23 @@ export class UI {
     });
   }
 
+  /** 打开弹窗前记录触发元素，供关闭时恢复焦点 */
+  _trackModalFocus(el) {
+    if (!el) return;
+    if (!this._modalFocusStack) this._modalFocusStack = new WeakMap();
+    const active = document.activeElement;
+    if (active && active !== document.body) this._modalFocusStack.set(el, active);
+  }
+
+  /** 关闭弹窗并把焦点恢复到打开它的元素 */
+  _closeModal(el) {
+    if (!el) return;
+    el.hidden = true;
+    const prev = this._modalFocusStack?.get(el);
+    if (prev && prev.isConnected) prev.focus();
+    this._modalFocusStack?.delete(el);
+  }
+
   /* ---------- 全局命令面板 (Ctrl+K) ---------- */
 
   openCommandPalette() {
@@ -712,6 +749,7 @@ export class UI {
     el.cmdInput.value = '';
     this.cmdIndex = 0;
     this._renderCommandResults();
+    el.cmdInput.setAttribute('aria-expanded', 'true');
     el.cmdInput.focus();
   }
 
@@ -719,6 +757,7 @@ export class UI {
     const { el } = this;
     if (!el.cmdModal || el.cmdModal.hidden) return;
     el.cmdModal.hidden = true;
+    el.cmdInput.setAttribute('aria-expanded', 'false');
     this._cmdPrevFocus?.focus?.();
   }
 
@@ -752,7 +791,7 @@ export class UI {
       .map((item, idx) => {
         if (item.type === 'cmd') {
           return `
-            <button type="button" class="cmd-item ${idx === this.cmdIndex ? 'is-selected' : ''}" data-cmd-idx="${idx}" role="option">
+            <button type="button" id="cmd-opt-${idx}" class="cmd-item ${idx === this.cmdIndex ? 'is-selected' : ''}" data-cmd-idx="${idx}" role="option" aria-selected="${idx === this.cmdIndex ? 'true' : 'false'}">
               <span class="cmd-badge">指令</span>
               <span class="cmd-main">
                 <b>${esc(item.label)}</b>
@@ -764,7 +803,7 @@ export class UI {
         const v = item.volcano;
         const cls = activityClass(v.y);
         return `
-          <button type="button" class="cmd-item ${idx === this.cmdIndex ? 'is-selected' : ''}" data-cmd-idx="${idx}" role="option">
+          <button type="button" id="cmd-opt-${idx}" class="cmd-item ${idx === this.cmdIndex ? 'is-selected' : ''}" data-cmd-idx="${idx}" role="option" aria-selected="${idx === this.cmdIndex ? 'true' : 'false'}">
             <span class="dot" style="background:${cls.color};color:${cls.color}"></span>
             <span class="cmd-main">
               <b>${esc(v.zh || v.n)} <small>${esc(v.n)}</small></b>
@@ -774,6 +813,7 @@ export class UI {
           </button>`;
       })
       .join('');
+    this._syncCommandHighlight();
   }
 
   _syncCommandHighlight() {
@@ -781,8 +821,12 @@ export class UI {
     rows.forEach((r, i) => {
       const on = i === this.cmdIndex;
       r.classList.toggle('is-selected', on);
+      r.setAttribute('aria-selected', on ? 'true' : 'false');
       if (on) r.scrollIntoView({ block: 'nearest' });
     });
+    if (this.el.cmdInput) {
+      this.el.cmdInput.setAttribute('aria-activedescendant', rows[this.cmdIndex]?.id || '');
+    }
   }
 
   _executeCommandItem(item) {
@@ -1419,6 +1463,7 @@ export class UI {
         </section>`;
       el.glossaryBody.dataset.ready = '1';
     }
+    this._trackModalFocus(el.glossaryModal);
     el.glossaryModal.hidden = false;
     document.getElementById('glossary-close')?.focus();
   }
@@ -1426,6 +1471,7 @@ export class UI {
   async openArchive(volcanoId, { mysteryId } = {}) {
     const el = this.el;
     if (!el.archiveModal) return;
+    this._trackModalFocus(el.archiveModal);
     el.archiveModal.hidden = false;
     el.archiveBody.innerHTML = '<div class="video-placeholder">正在调阅历史深度档案…</div>';
     document.getElementById('archive-close')?.focus();
@@ -1471,7 +1517,7 @@ export class UI {
 
   _onArchiveAction(e) {
     if (e.target.closest('[data-archive-locate]')) {
-      this.el.archiveModal.hidden = true;
+      this._closeModal(this.el.archiveModal);
       const target = this._archiveTarget || this.currentV;
       if (target) this.onSelect?.(target);
     }
@@ -1480,6 +1526,7 @@ export class UI {
   openPassport() {
     if (!this.el.passportModal) return;
     this._renderPassport();
+    this._trackModalFocus(this.el.passportModal);
     this.el.passportModal.hidden = false;
     document.getElementById('passport-close')?.focus();
   }
@@ -1523,12 +1570,12 @@ export class UI {
 
   _onPassportAction(e) {
     if (e.target.closest('[data-passport-wander]')) {
-      this.el.passportModal.hidden = true;
+      this._closeModal(this.el.passportModal);
       this.onWander?.();
       return;
     }
     if (e.target.closest('[data-passport-quiz]')) {
-      this.el.passportModal.hidden = true;
+      this._closeModal(this.el.passportModal);
       this.openQuiz();
       return;
     }
@@ -1545,6 +1592,7 @@ export class UI {
   openQuiz() {
     if (!this.el.quizModal) return;
     this.quiz = { questions: buildQuiz(this.list, { count: 5 }), index: 0, correct: 0, answered: false };
+    this._trackModalFocus(this.el.quizModal);
     this.el.quizModal.hidden = false;
     this._renderQuiz();
     document.getElementById('quiz-close')?.focus();
@@ -1619,14 +1667,14 @@ export class UI {
     }
     if (e.target.closest('[data-quiz-restart]')) { this.openQuiz(); return; }
     if (e.target.closest('[data-quiz-passport]')) {
-      this.el.quizModal.hidden = true;
+      this._closeModal(this.el.quizModal);
       this.openPassport();
       return;
     }
     if (e.target.closest('[data-quiz-locate]')) {
       const q = this.quiz.questions[this.quiz.index];
       const target = this.list.find((v) => v.id === q.answer);
-      this.el.quizModal.hidden = true;
+      this._closeModal(this.el.quizModal);
       if (target) this.onSelect?.(target);
     }
   }
@@ -1673,6 +1721,7 @@ export class UI {
         if (!el.dataModal.hidden) this._renderCompare();
       })
       .catch(() => {});
+    if (el.dataModal.hidden) this._trackModalFocus(el.dataModal);
     el.dataModal.hidden = false;
     document.getElementById('data-close').focus();
   }
@@ -2300,8 +2349,8 @@ export class UI {
         <span class="tooltip-dot" style="background:${cls.color}"></span>
         <span><b>${esc(v.zh || v.n)}</b>${v.zh ? `<small>${esc(v.n)}</small>` : ''}<small>· ${esc(tCountry(v.c))} · ${esc(formatElevation(v.el))}</small></span>`;
     }
-    t.style.left = `${x}px`;
-    t.style.top = `${y}px`;
+    if (this._tooltipX !== x) { t.style.setProperty('--x', `${x}px`); this._tooltipX = x; }
+    if (this._tooltipY !== y) { t.style.setProperty('--y', `${y}px`); this._tooltipY = y; }
     t.hidden = false;
   }
 
@@ -2313,11 +2362,11 @@ export class UI {
   updateLabel(pos, visible) {
     const l = this.el.label;
     if (!visible) {
-      l.hidden = true;
+      if (!l.hidden) l.hidden = true;
       return;
     }
-    l.hidden = false;
-    l.style.left = `${pos.x}px`;
-    l.style.top = `${pos.y}px`;
+    if (l.hidden) l.hidden = false;
+    if (this._labelX !== pos.x) { l.style.setProperty('--x', `${pos.x}px`); this._labelX = pos.x; }
+    if (this._labelY !== pos.y) { l.style.setProperty('--y', `${pos.y}px`); this._labelY = pos.y; }
   }
 }

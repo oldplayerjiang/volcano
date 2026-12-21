@@ -22,7 +22,7 @@ export function latLonToVector3(lat, lon, radius = 1, target = new THREE.Vector3
 
 /** 三维单位向量 → 经纬度 */
 export function vector3ToLatLon(vec) {
-  const v = vec.clone().normalize();
+  const v = _latLonVec.copy(vec).normalize();
   const lat = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(v.y, -1, 1)));
   const lon = THREE.MathUtils.radToDeg(Math.atan2(-v.z, v.x));
   return { lat, lon };
@@ -38,6 +38,7 @@ const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 const _earthSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1);
 const _hitPoint = new THREE.Vector3();
+const _latLonVec = new THREE.Vector3();
 
 export class Globe {
   /**
@@ -107,7 +108,13 @@ export class Globe {
     controls.autoRotate = true;
     controls.autoRotateSpeed = 0.28;
     controls.addEventListener('start', () => {
-      if (this.tween?.intro) this._introPlaying = false;
+      if (this.tween?.intro) {
+        this._introPlaying = false;
+        // 开场动画被打断时恢复此前临时关闭的自动旋转
+        if (this.tween.restoreAutoRotateAfterTween !== undefined) {
+          this.setAutoRotate(this.tween.restoreAutoRotateAfterTween);
+        }
+      }
       this.tween = null;
     });
     this.controls = controls;
@@ -1207,6 +1214,8 @@ export class Globe {
     if (this.renderer.getPixelRatio() !== dpr) this.renderer.setPixelRatio(dpr);
     this.width = w;
     this.height = h;
+    // 缓存投影比例，避免每帧重复计算（fov 固定，仅随尺寸变化）
+    this.projScale = h / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     if (this.composer) {

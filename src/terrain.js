@@ -13,6 +13,7 @@ let loadingPromise = null;
 let currentMarker = null;
 let currentVolcano = null;
 let shockInterval = null;
+let eruptionStartTimer = null;
 let eruptionEntities = [];
 let eruptionListeners = [];
 let infoEl = null;
@@ -80,9 +81,14 @@ function makeParticleImage(inner, outer) {
 
 /** 清理上一次的喷发粒子、实体、回调与定时器 */
 function stopEruption() {
+  if (eruptionStartTimer) {
+    clearTimeout(eruptionStartTimer);
+    eruptionStartTimer = null;
+  }
   if (viewer && !viewer.isDestroyed()) {
     for (const e of eruptionEntities) viewer.entities.remove(e);
-    for (const l of eruptionListeners) viewer.scene.preUpdate.removeEventListener(l);
+    // Cesium 的 addEventListener 返回的是移除函数，直接调用即可注销
+    for (const remove of eruptionListeners) remove();
   }
   eruptionEntities = [];
   eruptionListeners = [];
@@ -156,9 +162,9 @@ function startEruption(volcano) {
 
   // 每帧更新粒子位置、大小与透明度
   const tick = () => {
-    if (viewer.isDestroyed()) return;
+    if (!replayState || viewer.isDestroyed()) return;
     const intensity = updateReplayState();
-    const time = replayState.clock;
+    const time = replayState ? replayState.clock : 0;
     for (const part of [...fireParts, ...smokeParts]) {
       const k = ((time / part.life) + part.offset) % 1;
       const h = part.speed * intensity * part.life * k;
@@ -213,7 +219,7 @@ function startEruption(volcano) {
     eruptionListeners.push(l);
     setTimeout(() => {
       if (!viewer.isDestroyed()) viewer.entities.remove(entity);
-      scene.preUpdate.removeEventListener(l);
+      l();
     }, 1900);
   };
   spawnShock();
@@ -241,7 +247,7 @@ function renderInfo(volcano) {
 function stopOrbit() {
   orbitActive = false;
   if (viewer && !viewer.isDestroyed()) {
-    if (orbitListener) viewer.scene.preUpdate.removeEventListener(orbitListener);
+    if (orbitListener) orbitListener();
     try {
       viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
     } catch { /* ignore */ }
@@ -652,6 +658,7 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
       modal.hidden = false;
       currentVolcano = volcano;
       stopOrbit();
+      stopEruption();
       resetTools();
       setStatus('正在加载 3D 地形引擎…');
 
@@ -767,8 +774,13 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
         duration: 2.2
       });
 
-      // 飞抵后播放喷发特效
-      setTimeout(() => startEruption(volcano), 1200);
+      // 飞抵后播放喷发特效；期间若关闭弹窗或切换火山则取消
+      if (eruptionStartTimer) clearTimeout(eruptionStartTimer);
+      eruptionStartTimer = setTimeout(() => {
+        eruptionStartTimer = null;
+        if (modal.hidden || currentVolcano?.id !== volcano.id) return;
+        startEruption(volcano);
+      }, 1200);
 
       requestAnimationFrame(() => viewer?.resize());
     }

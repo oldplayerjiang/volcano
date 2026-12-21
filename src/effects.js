@@ -225,6 +225,7 @@ export function createEffects({ THREE, globe }) {
     depthTest: true,
     renderOrder: 3
   });
+  const _fxLayers = [meteorLayer, ashLayer, burstLayer];
 
   const meteorSeeds = Array.from({ length: METEOR_SLOTS }, () => ({
     active: false,
@@ -533,10 +534,12 @@ export function createEffects({ THREE, globe }) {
 
   function syncUniforms() {
     const dpr = renderer.getPixelRatio?.() || 1;
-    const height = globe.height || canvas?.clientHeight || 1;
-    const fov = THREE.MathUtils.degToRad(camera.fov || 38);
-    const scale = height / (2 * Math.tan(fov / 2));
-    for (const layer of [meteorLayer, ashLayer, burstLayer]) {
+    const scale = globe.projScale ?? (() => {
+      const height = globe.height || canvas?.clientHeight || 1;
+      const fov = THREE.MathUtils.degToRad(camera.fov || 38);
+      return height / (2 * Math.tan(fov / 2));
+    })();
+    for (const layer of _fxLayers) {
       layer.material.uniforms.uPixelRatio.value = dpr;
       layer.material.uniforms.uScale.value = scale;
     }

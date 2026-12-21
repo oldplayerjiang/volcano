@@ -296,6 +296,7 @@ export class VolcanoLayer {
     this.pingRing.material.uniforms.uColor.value.set(0xffb37a);
     this.pingRing.material.uniforms.uInner.value = 0.82;
     globe.scene.add(this.pingRing);
+    this._rings = [this.hoverRing, this.selectRing, this.pingRing];
 
     this._buildPlume();
   }
@@ -532,7 +533,10 @@ export class VolcanoLayer {
     if (spikeVis) spikeVis.needsUpdate = true;
     this.visibleCount = count;
     this.onVisibilityChange?.(count);
-    if (this.selectedIndex >= 0 && !this.visible[this.selectedIndex]) this.setSelected(-1);
+    if (this.selectedIndex >= 0 && !this.visible[this.selectedIndex]) {
+      this.setSelected(-1);
+      this.onSelectionCleared?.();
+    }
   }
 
   setFilter(predicate) {
@@ -659,6 +663,7 @@ export class VolcanoLayer {
   }
 
   setHover(index) {
+    if (index === this.hoverIndex) return;
     this.hoverIndex = index;
     if (index < 0) {
       this.hoverRing.visible = false;
@@ -733,7 +738,7 @@ export class VolcanoLayer {
       this.spikeMaterial.uniforms.uTime.value = time;
     }
 
-    for (const ring of [this.hoverRing, this.selectRing, this.pingRing]) {
+    for (const ring of this._rings) {
       ring.material.uniforms.uPixelRatio.value = dpr;
     }
 
@@ -752,7 +757,7 @@ export class VolcanoLayer {
       const hot = this.plumeHot;
       const smoke = this.plumeSmoke;
       const intensity = this.plumeIntensity;
-      const proj = (globe.height / (2 * Math.tan(THREE.MathUtils.degToRad(globe.camera.fov) / 2))) * dpr;
+      const proj = (globe.projScale ?? (globe.height / (2 * Math.tan(THREE.MathUtils.degToRad(globe.camera.fov) / 2)))) * dpr;
       this.plumeMaterial.uniforms.uProj.value = proj;
       for (let i = 0; i < this.plumeCount; i++) {
         const s = this.plumeSeeds[i];

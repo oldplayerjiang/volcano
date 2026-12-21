@@ -116,14 +116,14 @@
               <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
               <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            <input id="search" type="search" placeholder="检索火山中文 / 拼音 / 英文 / 国家…" autocomplete="off" />
+            <input id="search" type="search" aria-label="检索火山" placeholder="检索火山中文 / 拼音 / 英文 / 国家…" autocomplete="off" />
             <kbd class="search-kbd">/</kbd>
           </label>
-          <div class="tabs" role="tablist">
-            <button class="tab is-active" data-tab="featured" role="tab" type="button">殿堂名山</button>
-            <button class="tab" data-tab="recent" role="tab" type="button">当代活跃</button>
-            <button class="tab" data-tab="all" role="tab" type="button">全目录</button>
-            <button class="tab" data-tab="favorites" role="tab" type="button">星标</button>
+          <div class="tabs" role="tablist" aria-label="火山目录视图">
+            <button class="tab is-active" data-tab="featured" role="tab" type="button" aria-selected="true" tabindex="0">殿堂名山</button>
+            <button class="tab" data-tab="recent" role="tab" type="button" aria-selected="false" tabindex="-1">当代活跃</button>
+            <button class="tab" data-tab="all" role="tab" type="button" aria-selected="false" tabindex="-1">全目录</button>
+            <button class="tab" data-tab="favorites" role="tab" type="button" aria-selected="false" tabindex="-1">星标</button>
           </div>
           <details class="sidebar-section" id="filters-panel">
             <summary>多维筛选与编码 <small>国家 · 海拔 · 视觉映射</small></summary>
@@ -298,7 +298,7 @@
               <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
               <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            <input id="cmd-input" type="text" placeholder="输入火山名（支持拼音/英文/国家）或切换星球透镜与推演指令…" autocomplete="off" />
+            <input id="cmd-input" type="text" role="combobox" aria-expanded="true" aria-controls="cmd-results" aria-autocomplete="list" placeholder="输入火山名（支持拼音/英文/国家）或切换星球透镜与推演指令…" autocomplete="off" />
             <kbd>ESC</kbd>
           </div>
           <div class="cmd-results" id="cmd-results" role="listbox"></div>

@@ -21,11 +21,13 @@ export class ScrollStory {
       if (!this.active || this.reducedMotion || this.rafId) return;
       this.rafId = requestAnimationFrame(() => {
         this.rafId = 0;
+        if (!this.active) return;
         const max = this.root.scrollHeight - this.root.clientHeight;
         const ratio = max > 0 ? this.root.scrollTop / max : 0;
         this.setProgress(ratio, false);
         const next = Math.round(ratio * Math.max(0, this.chapters.length - 1));
-        if (next !== this.index) this.go(next);
+        // 滚动驱动只同步章节状态，不反向控制滚动位置，避免反馈回路抖动
+        if (next !== this.index) this.go(next, true, false);
       });
     };
 
@@ -48,28 +50,30 @@ export class ScrollStory {
     document.body.classList.add('story-scroll-active');
     this.root.scrollTop = 0;
     this.index = -1;
-    this.go(index, !this.reducedMotion);
+    this.go(index, true);
     this.closeBtn?.focus();
   }
 
   exit() {
     if (!this.active) return;
     this.active = false;
+    if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = 0; }
     this.root.hidden = true;
     document.body.classList.remove('story-scroll-active');
     this.lastFocus?.focus?.();
     this.onClose?.();
   }
 
-  go(index, notify = true) {
+  go(index, notify = true, scroll = true) {
     if (!this.chapters.length) return;
     const next = Math.max(0, Math.min(this.chapters.length - 1, Number(index) || 0));
     this.index = next;
     const sections = this.root?.querySelectorAll('[data-story-chapter]') || [];
     sections.forEach((section, i) => section.classList.toggle('is-active', i === next));
     this.setProgress(next / Math.max(1, this.chapters.length - 1), true);
-    if (notify && !this.reducedMotion) this.onChapter?.(next);
-    if (!this.reducedMotion && this.root) {
+    // 状态通知与平滑动画解耦：减少动态效果时仍同步章节，只是不做平滑滚动
+    if (notify) this.onChapter?.(next);
+    if (!this.reducedMotion && scroll && this.root) {
       const target = sections[next];
       if (target) this.root.scrollTo({ top: target.offsetTop, behavior: 'smooth' });
     }
