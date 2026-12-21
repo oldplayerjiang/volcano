@@ -325,11 +325,79 @@ export function createAmbientAudio() {
     }
   }
 
+  /** 火山选中声纳泛音脉冲（仅在环境音已开启时触发） */
+  function playSelect(isRecent = false) {
+    if (!started || !ctx || !master) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const base = isRecent ? 587.33 : 493.88;
+      osc.frequency.setValueAtTime(base, now);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.498, now + 0.11);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
+      osc.connect(g).connect(master);
+      osc.start(now);
+      osc.stop(now + 0.38);
+    } catch { /* 忽略 */ }
+  }
+
+  /** 镜头跨洲飞行气流声（仅在环境音已开启时触发） */
+  function playFly(angleRad = 1) {
+    if (!started || !ctx || !master) return;
+    try {
+      const now = ctx.currentTime;
+      const dur = Math.min(1.5, Math.max(0.45, 0.4 + angleRad * 0.34));
+      const noise = makeNoiseBuffer(ctx);
+      const src = ctx.createBufferSource();
+      src.buffer = noise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.8;
+      bp.frequency.setValueAtTime(150, now);
+      bp.frequency.exponentialRampToValueAtTime(440, now + dur * 0.45);
+      bp.frequency.exponentialRampToValueAtTime(130, now + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.38, now + dur * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      src.connect(bp).connect(g).connect(master);
+      src.start(now);
+      src.stop(now + dur + 0.05);
+    } catch { /* 忽略 */ }
+  }
+
+  /** VEI 喷发推演低频冲击波声（仅在环境音已开启时触发） */
+  function playEruption(vei = 6) {
+    if (!started || !ctx || !master) return;
+    try {
+      const now = ctx.currentTime;
+      const scale = Math.min(1.4, 0.65 + (vei - 4) * 0.18);
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(102, now);
+      sub.frequency.exponentialRampToValueAtTime(30, now + 0.9);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.85 * scale, now + 0.03);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+      sub.connect(subGain).connect(master);
+      sub.start(now);
+      sub.stop(now + 1.25);
+    } catch { /* 忽略 */ }
+  }
+
   return {
     toggle,
     start,
     stop,
     setIntensity,
+    playSelect,
+    playFly,
+    playEruption,
     get enabled() { return started; }
   };
 }

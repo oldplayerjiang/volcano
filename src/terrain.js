@@ -1,6 +1,6 @@
 import { TERRAIN_CONFIG } from './terrain-config.js';
 import { getVolcanoStory } from './stories.js';
-import { formatElevation, formatYear, tCountry, tEvidence, tRegion, tType, tVei } from './i18n.js';
+import { formatActivityYear, formatElevation, formatYear, tCountry, tEvidence, tRegion, tType, tVei } from './i18n.js';
 
 const BASE = import.meta.env.BASE_URL;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -23,6 +23,9 @@ let activeTool = null;
 let measureMode = null;
 let measurePoints = [];
 let replayState = null;
+let profileHeading = TERRAIN_CONFIG.profile.heading;
+let orbitListener = null;
+let orbitActive = false;
 
 /** 首次打开时动态加载 Cesium，避免进入首屏包体 */
 async function ensureCesium() {
@@ -220,19 +223,58 @@ function startEruption(volcano) {
 /** 信息卡片：复用 volcano 基础字段，无额外网络请求 */
 function renderInfo(volcano) {
   if (!infoEl) return;
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const type = volcano.t ? esc(volcano.t) : '—';
+  const type = volcano.t ? esc(tType(volcano.t)) : '—';
   const elev = volcano.el != null ? `${Math.round(volcano.el)} m` : '—';
-  const last = volcano.y ? `${volcano.y} · ${esc(volcano.ev || '')}`.trim(' ·') : (volcano.ev ? esc(volcano.ev) : '—');
+  const last = volcano.y != null || volcano.ev ? formatActivityYear(volcano) : '—';
   infoEl.innerHTML = `
-    <div class="terrain-info-title">火山信息</div>
+    <div class="terrain-info-title">火山遥测</div>
     <dl>
       <div><dt>名称</dt><dd>${esc(volcano.zh || volcano.n)}</dd></div>
       <div><dt>类型</dt><dd>${type}</dd></div>
       <div><dt>海拔</dt><dd>${elev}</dd></div>
       <div><dt>最近活动</dt><dd>${last}</dd></div>
+      <div><dt>活动证据</dt><dd>${volcano.ev ? esc(tEvidence(volcano.ev)) : '—'}</dd></div>
       <div><dt>坐标</dt><dd>${volcano.la.toFixed(3)}°, ${volcano.lo.toFixed(3)}°</dd></div>
     </dl>`;
+}
+
+function stopOrbit() {
+  orbitActive = false;
+  if (viewer && !viewer.isDestroyed()) {
+    if (orbitListener) viewer.scene.preUpdate.removeEventListener(orbitListener);
+    try {
+      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    } catch { /* ignore */ }
+  }
+  orbitListener = null;
+  document.querySelectorAll('[data-terrain-orbit]').forEach((b) => b.classList.remove('is-on'));
+}
+
+function toggleOrbit() {
+  if (!viewer || viewer.isDestroyed() || !currentVolcano) return;
+  if (orbitActive) {
+    stopOrbit();
+    return;
+  }
+  stopOrbit();
+  orbitActive = true;
+  document.querySelectorAll('[data-terrain-orbit]').forEach((b) => b.classList.add('is-on'));
+  const summit = currentVolcano.el != null ? currentVolcano.el : 800;
+  const center = Cesium.Cartesian3.fromDegrees(currentVolcano.lo, currentVolcano.la, Math.max(0, summit) + 180);
+  let heading = viewer.camera.heading || Cesium.Math.toRadians(25);
+  const pitch = Cesium.Math.toRadians(-26);
+  const range = TERRAIN_CONFIG.flyRange * 1.08;
+  let lastT = performance.now();
+
+  const tick = () => {
+    if (!orbitActive || !viewer || viewer.isDestroyed()) return;
+    const now = performance.now();
+    const dt = Math.min((now - lastT) / 1000, 0.1);
+    lastT = now;
+    heading += dt * 0.24;
+    viewer.camera.lookAt(center, new Cesium.HeadingPitchRange(heading, pitch, range));
+  };
+  orbitListener = viewer.scene.preUpdate.addEventListener(tick);
 }
 
 function clearToolEntities() {
@@ -303,11 +345,12 @@ function renderReplayPanel() {
     <p class="terrain-tool-note">视觉强度仅服务于叙事，不代表重新估算 VEI 或伤亡。</p>`);
 }
 
-function openProfileTool() {
+function openProfileTool(headingDeg = profileHeading) {
   if (!viewer || viewer.isDestroyed() || !currentVolcano) return;
+  profileHeading = Number.isFinite(headingDeg) ? headingDeg : TERRAIN_CONFIG.profile.heading;
   clearToolEntities();
   const cfg = TERRAIN_CONFIG.profile;
-  const heading = Cesium.Math.toRadians(cfg.heading);
+  const heading = Cesium.Math.toRadians(profileHeading);
   const metersPerLat = 111320;
   const metersPerLon = 111320 * Math.max(0.15, Math.cos(Cesium.Math.toRadians(currentVolcano.la)));
   const positions = [];
@@ -326,22 +369,33 @@ function openProfileTool() {
       positions,
       width: 3,
       clampToGround: true,
-      material: Cesium.Color.fromCssColorString('#ffb37a').withAlpha(0.85)
+      material: Cesium.Color.fromCssColorString('#ffb37a').withAlpha(0.88)
     }
   }));
 
   const min = Math.min(...heights);
   const max = Math.max(...heights);
-  const range = Math.max(1, max - min);
+  const relief = Math.max(0, max - min);
+  const avgSlope = ((Math.atan(relief / cfg.length) * 180) / Math.PI).toFixed(1);
+  const range = Math.max(1, relief);
   const points = heights.map((h, i) => {
     const x = (i / (heights.length - 1)) * 560 + 20;
     const y = 120 - ((h - min) / range) * 96;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
+  const dirs = [
+    [0, '北'], [45, '东北'], [90, '东'], [135, '东南'],
+    [180, '南'], [225, '西南'], [270, '西'], [315, '西北']
+  ];
   showToolPanel(`
-    <div class="terrain-tool-head"><div><h3>火口到山脚剖面</h3><p>样线长 ${cfg.length / 1000} km，共 ${cfg.samples} 个采样点。</p></div></div>
+    <div class="terrain-tool-head">
+      <div><h3>多方位火口—山脚剖面</h3><p>样线长 ${cfg.length / 1000} km · 相对高差 ${Math.round(relief)} m · 平均坡度 ${avgSlope}°</p></div>
+    </div>
+    <div class="measure-modes" style="margin-bottom:8px;flex-wrap:wrap">
+      ${dirs.map(([deg, lbl]) => `<button type="button" data-profile-dir="${deg}" class="${profileHeading === deg ? 'is-on' : ''}">${lbl}</button>`).join('')}
+    </div>
     <svg class="terrain-profile-svg" viewBox="0 0 600 150" aria-label="地形剖面图">
-      <path d="M20,120 L${points} L580,120 Z" fill="rgba(255,106,61,0.16)" />
+      <path d="M20,120 L${points} L580,120 Z" fill="rgba(255,106,61,0.18)" />
       <polyline points="${points}" fill="none" stroke="#ffb37a" stroke-width="2" />
       <line x1="20" y1="120" x2="580" y2="120" stroke="rgba(255,255,255,0.18)" />
     </svg>
@@ -490,6 +544,7 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
   const modal = document.getElementById('terrain-modal');
 
   const close = () => {
+    stopOrbit();
     stopEruption();
     resetTools();
     if (modal) modal.hidden = true;
@@ -501,6 +556,7 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
   modal?.querySelectorAll('[data-terrain-view]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!viewer || !currentVolcano) return;
+      stopOrbit();
       const preset = TERRAIN_CONFIG.viewPresets[btn.dataset.terrainView];
       if (!preset) return;
       const summit = currentVolcano.el != null ? currentVolcano.el : 800;
@@ -514,6 +570,11 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
         duration: 1.4
       });
     });
+  });
+
+  // 360° 环绕航拍按钮
+  modal?.querySelectorAll('[data-terrain-orbit]').forEach((btn) => {
+    btn.addEventListener('click', () => toggleOrbit());
   });
 
   // 截图保存按钮
@@ -553,7 +614,12 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
       return;
     }
     const modeBtn = e.target.closest('[data-measure-mode]');
-    if (modeBtn) openMeasureTool(modeBtn.dataset.measureMode);
+    if (modeBtn) {
+      openMeasureTool(modeBtn.dataset.measureMode);
+      return;
+    }
+    const dirBtn = e.target.closest('[data-profile-dir]');
+    if (dirBtn) openProfileTool(Number(dirBtn.dataset.profileDir));
   });
   toolPanel?.addEventListener('change', (e) => {
     if (e.target.matches('[data-compare-volcano]')) renderCompareCards();
@@ -561,6 +627,7 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
 
   let measureDown = null;
   container?.addEventListener('pointerdown', (e) => {
+    if (orbitActive) stopOrbit();
     if (activeTool === 'measure') measureDown = { x: e.clientX, y: e.clientY };
   });
   container?.addEventListener('click', (e) => {
@@ -584,6 +651,7 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
       if (!modal) return;
       modal.hidden = false;
       currentVolcano = volcano;
+      stopOrbit();
       resetTools();
       setStatus('正在加载 3D 地形引擎…');
 

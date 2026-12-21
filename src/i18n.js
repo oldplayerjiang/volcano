@@ -330,6 +330,15 @@ export function formatYear(y) {
   return `${y} 年`;
 }
 
+/** 最近活动年份：当前年份且为观测证据时，避免被误读为实时喷发 */
+export function formatActivityYear(v) {
+  if (!v) return formatYear(null);
+  const currentYear = new Date().getFullYear();
+  const base = formatYear(v.y);
+  if (v.y >= currentYear && v.ev === 'Eruption Observed') return `${base} · 有观测记录`;
+  return base;
+}
+
 /** 活动性分级，用于标记配色与图例 */
 export const ACTIVITY_CLASSES = [
   { key: 'recent', label: '2000 年后喷发', color: '#ff3d2e' },

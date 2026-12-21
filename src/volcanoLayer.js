@@ -3,19 +3,19 @@ import { latLonToVector3 } from './globe.js';
 import { activityClass } from './i18n.js';
 
 const MARKER_RADIUS = 1.004;
-const CLASS_SIZE = { recent: 11, c20: 9.5, historic: 8.5, holocene: 7.5 };
+const CLASS_SIZE = { recent: 11.2, c20: 9.6, historic: 8.5, holocene: 7.5 };
 const EVIDENCE_STYLE = {
-  'Eruption Observed': { color: '#ff3d2e', size: 10.5 },
-  'Eruption Dated': { color: '#ff8a1f', size: 9.5 },
+  'Eruption Observed': { color: '#ff3d2e', size: 10.6 },
+  'Eruption Dated': { color: '#ff8a1f', size: 9.6 },
   'Evidence Credible': { color: '#ffc83d', size: 8.8 },
   'Evidence Uncertain': { color: '#93a1b5', size: 7.5 },
-  'Unrest / Holocene': { color: '#5b8fff', size: 8 }
+  'Unrest / Holocene': { color: '#4de1ff', size: 8.2 }
 };
 const TYPE_STYLE = [
   { test: /Stratovolcano/i, color: '#ff6a3d' },
-  { test: /Shield/i, color: '#5b8fff' },
+  { test: /Shield/i, color: '#4da6ff' },
   { test: /Caldera/i, color: '#ffc83d' },
-  { test: /Volcanic field/i, color: '#8ef0c0' },
+  { test: /Volcanic field/i, color: '#7ef2c2' },
   { test: /Lava dome|cone|Maar|Crater|Fissure/i, color: '#c9a7ff' }
 ];
 
@@ -23,23 +23,32 @@ const typeColor = (type) => TYPE_STYLE.find((g) => g.test.test(type || ''))?.col
 
 const _pickVec = new THREE.Vector3();
 const _screenVec = new THREE.Vector3();
+const _tipVec = new THREE.Vector3();
 
 const MARKER_VERTEX = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
   attribute float aVisible;
+  attribute float aPulse;
   uniform float uScale;
   uniform float uPixelRatio;
+  uniform float uTime;
+  uniform float uHeatMode;
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vHeat;
   void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
     vec3 n = normalize(world.xyz);
     vec3 v = normalize(cameraPosition - world.xyz);
-    vAlpha = smoothstep(0.02, 0.2, dot(n, v)) * aVisible;
+    float facing = smoothstep(0.01, 0.2, dot(n, v));
+    float breath = aPulse > 0.5 ? (1.0 + 0.14 * sin(uTime * 3.2 + position.x * 19.0 + position.z * 17.0)) : 1.0;
+    vAlpha = facing * aVisible;
     vColor = aColor;
+    vHeat = uHeatMode;
     gl_Position = projectionMatrix * viewMatrix * world;
-    gl_PointSize = aSize * uScale * uPixelRatio;
+    float heatBoost = mix(1.0, 3.6, uHeatMode);
+    gl_PointSize = aSize * uScale * breath * heatBoost * uPixelRatio;
     if (vAlpha <= 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 `;
@@ -47,14 +56,67 @@ const MARKER_VERTEX = /* glsl */ `
 const MARKER_FRAGMENT = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vHeat;
   void main() {
     float d = length(gl_PointCoord - 0.5) * 2.0;
-    float disc = 1.0 - smoothstep(0.5, 0.68, d);
-    float glow = (1.0 - smoothstep(0.0, 1.0, d)) * 0.5;
-    vec3 col = mix(vColor, vec3(1.0, 0.97, 0.9), (1.0 - smoothstep(0.0, 0.36, d)) * 0.5);
-    float a = max(disc, glow) * vAlpha;
-    if (a < 0.01) discard;
-    gl_FragColor = vec4(col, a);
+    if (vHeat > 0.5) {
+      float falloff = exp(-d * d * 3.1) * (1.0 - smoothstep(0.75, 1.0, d));
+      float a = falloff * 0.34 * vAlpha;
+      if (a < 0.004) discard;
+      vec3 hot = mix(vColor, vec3(1.0, 0.92, 0.72), falloff * 0.45);
+      gl_FragColor = vec4(hot, a);
+    } else {
+      float disc = 1.0 - smoothstep(0.48, 0.68, d);
+      float glow = (1.0 - smoothstep(0.0, 1.0, d)) * 0.52;
+      vec3 col = mix(vColor, vec3(1.0, 0.97, 0.9), (1.0 - smoothstep(0.0, 0.36, d)) * 0.55);
+      float a = max(disc, glow) * vAlpha;
+      if (a < 0.01) discard;
+      gl_FragColor = vec4(col, a);
+    }
+    #include <colorspace_fragment>
+  }
+`;
+
+const SPIKE_VERTEX = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aVisible;
+  attribute float aTip;
+  attribute float aPhase;
+  uniform float uDeploy;
+  uniform float uTime;
+  varying vec3 vColor;
+  varying float vTip;
+  varying float vAlpha;
+  varying float vWave;
+  void main() {
+    // 顶点原始坐标已是球心向外的基座与顶端，按 uDeploy 从基座插值生长
+    vec3 basePos = normalize(position) * 1.002;
+    vec3 targetPos = mix(basePos, position, uDeploy);
+    vec4 world = modelMatrix * vec4(targetPos, 1.0);
+    vec3 n = normalize(basePos);
+    vec3 v = normalize(cameraPosition - world.xyz);
+    vAlpha = smoothstep(-0.08, 0.16, dot(n, v)) * aVisible * smoothstep(0.01, 0.15, uDeploy);
+    vColor = aColor;
+    vTip = aTip;
+    vWave = 0.5 + 0.5 * sin(uTime * 2.8 - aTip * 3.4 + aPhase);
+    gl_Position = projectionMatrix * viewMatrix * world;
+    if (vAlpha <= 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  }
+`;
+
+const SPIKE_FRAGMENT = /* glsl */ `
+  varying vec3 vColor;
+  varying float vTip;
+  varying float vAlpha;
+  varying float vWave;
+  void main() {
+    vec3 baseDark = vColor * 0.35;
+    vec3 summitHot = mix(vColor, vec3(1.0, 0.96, 0.86), 0.62);
+    vec3 col = mix(baseDark, summitHot, pow(vTip, 1.15));
+    col += vec3(1.0, 0.72, 0.42) * pow(vTip, 2.4) * vWave * 0.35;
+    float alpha = mix(0.28, 0.95, vTip) * vAlpha;
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -153,12 +215,20 @@ export class VolcanoLayer {
     const n = list.length;
 
     this.positions = list.map((v) => latLonToVector3(v.la, v.lo, MARKER_RADIUS));
+    this.spikeHeights = list.map((v) => {
+      const el = typeof v.el === 'number' ? v.el : 600;
+      if (el < 0) return 0.018 + Math.min(0.045, Math.abs(el) / 90000);
+      return 0.022 + Math.pow(Math.min(6900, Math.max(80, el)) / 6900, 0.85) * 0.145;
+    });
     this.visible = new Uint8Array(n).fill(1);
+    this.visibleCount = n;
+    this.onVisibilityChange = null;
 
     const pos = new Float32Array(n * 3);
     const col = new Float32Array(n * 3);
     const size = new Float32Array(n);
     const vis = new Float32Array(n).fill(1);
+    const pulse = new Float32Array(n);
     const color = new THREE.Color();
     this.classes = new Array(n);
 
@@ -174,10 +244,14 @@ export class VolcanoLayer {
       col[i * 3 + 1] = color.g;
       col[i * 3 + 2] = color.b;
       size[i] = CLASS_SIZE[cls.key] ?? 8;
+      pulse[i] = cls.key === 'recent' ? 1 : 0;
     });
     this.baseColors = col.slice();
     this._encoding = 'activity';
     this._layerMode = 'all';
+    this._visualStyle = 'markers'; // 'markers' | 'spikes' | 'heatmap'
+    this._spikeDeploy = 0;
+    this._spikeTarget = 0;
     this._highlightYear = null;
     this._highlightIndex = -1;
 
@@ -186,10 +260,13 @@ export class VolcanoLayer {
     geometry.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
     geometry.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
     geometry.setAttribute('aVisible', new THREE.BufferAttribute(vis, 1));
+    geometry.setAttribute('aPulse', new THREE.BufferAttribute(pulse, 1));
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uScale: { value: 1 },
-        uPixelRatio: { value: globe.renderer.getPixelRatio() }
+        uPixelRatio: { value: globe.renderer.getPixelRatio() },
+        uTime: { value: 0 },
+        uHeatMode: { value: 0 }
       },
       vertexShader: MARKER_VERTEX,
       fragmentShader: MARKER_FRAGMENT,
@@ -201,6 +278,8 @@ export class VolcanoLayer {
     this.points.frustumCulled = false;
     this.points.renderOrder = 4;
     globe.scene.add(this.points);
+
+    this._buildSpikes(col);
 
     this.hoverIndex = -1;
     this.selectedIndex = -1;
@@ -219,6 +298,153 @@ export class VolcanoLayer {
     globe.scene.add(this.pingRing);
 
     this._buildPlume();
+  }
+
+  /** 构建 1209 座火山的三棱锥海拔岩浆光柱（单次 DrawCall 批量网格） */
+  _buildSpikes(initialColors) {
+    const n = this.list.length;
+    // 每座火山一个三棱锥：基座 3 顶点 + 峰顶 1 顶点 = 4 顶点，3 个侧面 = 9 个索引
+    const vertsPerSpike = 4;
+    const idxPerSpike = 9;
+    const positions = new Float32Array(n * vertsPerSpike * 3);
+    const colors = new Float32Array(n * vertsPerSpike * 3);
+    const visibles = new Float32Array(n * vertsPerSpike).fill(1);
+    const tips = new Float32Array(n * vertsPerSpike);
+    const phases = new Float32Array(n * vertsPerSpike);
+    const indices = new Uint32Array(n * idxPerSpike);
+
+    const normal = new THREE.Vector3();
+    const u = new THREE.Vector3();
+    const w = new THREE.Vector3();
+    const vtx = new THREE.Vector3();
+    const baseRadius = 0.0034;
+
+    for (let i = 0; i < n; i++) {
+      normal.copy(this.positions[i]).normalize();
+      u.set(0, 1, 0).cross(normal);
+      if (u.lengthSq() < 1e-5) u.set(1, 0, 0).cross(normal);
+      u.normalize();
+      w.copy(normal).cross(u).normalize();
+
+      const h = this.spikeHeights[i];
+      const phase = (i * 1.618) % (Math.PI * 2);
+      const baseV = i * 4;
+
+      for (let k = 0; k < 3; k++) {
+        const ang = (k * Math.PI * 2) / 3;
+        vtx
+          .copy(normal)
+          .multiplyScalar(1.002)
+          .addScaledVector(u, Math.cos(ang) * baseRadius)
+          .addScaledVector(w, Math.sin(ang) * baseRadius);
+        const vi = (baseV + k) * 3;
+        positions[vi] = vtx.x;
+        positions[vi + 1] = vtx.y;
+        positions[vi + 2] = vtx.z;
+        tips[baseV + k] = 0;
+        phases[baseV + k] = phase;
+      }
+
+      // 峰顶
+      vtx.copy(normal).multiplyScalar(1.002 + h);
+      const ti = (baseV + 3) * 3;
+      positions[ti] = vtx.x;
+      positions[ti + 1] = vtx.y;
+      positions[ti + 2] = vtx.z;
+      tips[baseV + 3] = 1;
+      phases[baseV + 3] = phase;
+
+      const r = initialColors[i * 3];
+      const g = initialColors[i * 3 + 1];
+      const b = initialColors[i * 3 + 2];
+      // 海底火山在光柱模式下使用深海电光青以便一眼辨识
+      const isSubmarine = typeof this.list[i].el === 'number' && this.list[i].el < 0;
+      for (let k = 0; k < 4; k++) {
+        const ci = (baseV + k) * 3;
+        colors[ci] = isSubmarine ? 0.22 : r;
+        colors[ci + 1] = isSubmarine ? 0.85 : g;
+        colors[ci + 2] = isSubmarine ? 1.0 : b;
+      }
+
+      const bi = i * 9;
+      indices[bi] = baseV + 0;
+      indices[bi + 1] = baseV + 1;
+      indices[bi + 2] = baseV + 3;
+      indices[bi + 3] = baseV + 1;
+      indices[bi + 4] = baseV + 2;
+      indices[bi + 5] = baseV + 3;
+      indices[bi + 6] = baseV + 2;
+      indices[bi + 7] = baseV + 0;
+      indices[bi + 8] = baseV + 3;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('aVisible', new THREE.BufferAttribute(visibles, 1));
+    geometry.setAttribute('aTip', new THREE.BufferAttribute(tips, 1));
+    geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+
+    this.spikeMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uDeploy: { value: 0 },
+        uTime: { value: 0 }
+      },
+      vertexShader: SPIKE_VERTEX,
+      fragmentShader: SPIKE_FRAGMENT,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+
+    this.spikes = new THREE.Mesh(geometry, this.spikeMaterial);
+    this.spikes.frustumCulled = false;
+    this.spikes.visible = false;
+    this.spikes.renderOrder = 4;
+    this.globe.scene.add(this.spikes);
+  }
+
+  /** 切换三维形态：'markers'（星火标点） | 'spikes'（3D 海拔光柱） | 'heatmap'（火环热力场） */
+  setVisualStyle(style) {
+    this._visualStyle = style || 'markers';
+    const isHeat = this._visualStyle === 'heatmap';
+    const isSpikes = this._visualStyle === 'spikes';
+
+    this.material.uniforms.uHeatMode.value = isHeat ? 1.0 : 0.0;
+    this.material.blending = isHeat ? THREE.AdditiveBlending : THREE.NormalBlending;
+    this.material.needsUpdate = true;
+
+    this._spikeTarget = isSpikes ? 1 : 0;
+    if (isSpikes) this.spikes.visible = true;
+    // 光柱模式下保留微缩地表锚点以便定位精确基座
+    this._syncSpikeColors();
+  }
+
+  get visualStyle() {
+    return this._visualStyle;
+  }
+
+  _syncSpikeColors() {
+    if (!this.spikes) return;
+    const ptColors = this.points.geometry.getAttribute('aColor').array;
+    const spColors = this.spikes.geometry.getAttribute('aColor');
+    const arr = spColors.array;
+    for (let i = 0; i < this.list.length; i++) {
+      const isSub = this._encoding === 'activity' && typeof this.list[i].el === 'number' && this.list[i].el < 0;
+      const r = isSub ? 0.22 : ptColors[i * 3];
+      const g = isSub ? 0.85 : ptColors[i * 3 + 1];
+      const b = isSub ? 1.0 : ptColors[i * 3 + 2];
+      const baseV = i * 4;
+      for (let k = 0; k < 4; k++) {
+        const ci = (baseV + k) * 3;
+        arr[ci] = r;
+        arr[ci + 1] = g;
+        arr[ci + 2] = b;
+      }
+    }
+    spColors.needsUpdate = true;
   }
 
   _buildPlume() {
@@ -266,9 +492,11 @@ export class VolcanoLayer {
   /** 合并所有过滤条件后刷新可见性 */
   _applyVisibility() {
     const attr = this.points.geometry.getAttribute('aVisible');
+    const spikeVis = this.spikes?.geometry.getAttribute('aVisible');
     const filter = this._filterPredicate;
     const year = this._timeYear;
     const window = this._timeWindow || 'cumulative';
+    let count = 0;
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
       let show = filter ? (filter(v) ? 1 : 0) : 1;
@@ -277,7 +505,6 @@ export class VolcanoLayer {
       if (show && year != null) {
         const y = v.y;
         if (typeof y !== 'number') {
-          // 无年份只在累计视角保留，避免把“年代不明”误读为某一年喷发
           show = window === 'cumulative' ? 1 : 0;
         } else if (window === 'single') {
           show = y === year ? 1 : 0;
@@ -292,37 +519,43 @@ export class VolcanoLayer {
       }
       this.visible[i] = show;
       attr.array[i] = show;
+      if (spikeVis) {
+        const bv = i * 4;
+        spikeVis.array[bv] = show;
+        spikeVis.array[bv + 1] = show;
+        spikeVis.array[bv + 2] = show;
+        spikeVis.array[bv + 3] = show;
+      }
+      if (show) count++;
     }
     attr.needsUpdate = true;
+    if (spikeVis) spikeVis.needsUpdate = true;
+    this.visibleCount = count;
+    this.onVisibilityChange?.(count);
     if (this.selectedIndex >= 0 && !this.visible[this.selectedIndex]) this.setSelected(-1);
   }
 
-  /** 按条件筛选显示的火山（国家/活动等） */
   setFilter(predicate) {
     this._filterPredicate = predicate || null;
     this._applyVisibility();
   }
 
-  /** 时间轴年份过滤：null 表示关闭时间轴（显示全部） */
   setTimeYear(year) {
     this._timeYear = year;
     this._applyVisibility();
   }
 
-  /** 时间观察窗口：累计 / 滚动 5 年 / 完整十年 / 单一年份 */
   setTimeWindow(mode, year) {
     this._timeWindow = mode || 'cumulative';
     if (year !== undefined) this._timeYear = year;
     this._applyVisibility();
   }
 
-  /** 图层模式：全部 / 著名火山 / 2000 年后，与筛选和时间窗口叠加 */
   setLayerMode(mode) {
     this._layerMode = mode || 'all';
     this._applyVisibility();
   }
 
-  /** 视觉编码模式：活动年代 / 证据等级 / 火山类型 */
   setEncoding(mode) {
     this._encoding = mode || 'activity';
     const colorAttr = this.points.geometry.getAttribute('aColor');
@@ -353,9 +586,9 @@ export class VolcanoLayer {
     sizeAttr.needsUpdate = true;
     this.baseColors = colorAttr.array.slice();
     this.setHighlightYear(this._highlightYear, this._highlightIndex);
+    this._syncSpikeColors();
   }
 
-  /** 导览事件年份高亮：只改变颜色，不改变时间轴筛选的可见性 */
   setHighlightYear(year, focusIndex = -1) {
     this._highlightYear = year == null ? null : Number(year);
     this._highlightIndex = Number.isInteger(focusIndex) ? focusIndex : -1;
@@ -364,6 +597,7 @@ export class VolcanoLayer {
     if (this._highlightYear == null) {
       arr.set(this.baseColors);
       attr.needsUpdate = true;
+      this._syncSpikeColors();
       return;
     }
     for (let i = 0; i < this.list.length; i++) {
@@ -381,9 +615,10 @@ export class VolcanoLayer {
       }
     }
     attr.needsUpdate = true;
+    this._syncSpikeColors();
   }
 
-  /** 屏幕空间拾取：返回距离点击位置最近的可见火山索引，没有则为 -1 */
+  /** 屏幕空间拾取：在光柱模式下同时检测基座与峰顶，确保点击光柱尖端也能精准选中 */
   pick(clientX, clientY, radius = 12) {
     const rect = this.globe.canvas.getBoundingClientRect();
     const x = clientX - rect.left;
@@ -393,17 +628,31 @@ export class VolcanoLayer {
     const v = _pickVec;
     let best = -1;
     let bestD = radius * radius;
+    const checkTip = this._spikeDeploy > 0.25;
     for (let i = 0; i < this.positions.length; i++) {
       if (!this.visible[i]) continue;
       const p = this.positions[i];
       if (p.dot(v.copy(cam).sub(p)) <= 0) continue;
-      if (!this.globe.toScreen(p, s)) continue;
-      const dx = s.x - x;
-      const dy = s.y - y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestD) {
-        bestD = d2;
-        best = i;
+      if (this.globe.toScreen(p, s)) {
+        const dx = s.x - x;
+        const dy = s.y - y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD) {
+          bestD = d2;
+          best = i;
+        }
+      }
+      if (checkTip) {
+        _tipVec.copy(p).normalize().multiplyScalar(1.002 + this.spikeHeights[i] * this._spikeDeploy);
+        if (this.globe.toScreen(_tipVec, s)) {
+          const dx = s.x - x;
+          const dy = s.y - y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD) {
+            bestD = d2;
+            best = i;
+          }
+        }
       }
     }
     return best;
@@ -438,7 +687,6 @@ export class VolcanoLayer {
     }
     const cls = this.classes[index].key;
     this.plumeIntensity = cls === 'recent' ? 1 : cls === 'c20' ? 0.8 : cls === 'historic' ? 0.55 : 0.4;
-    // 近期喷发的火山带炽热辉光与深色火山灰，其余仅显示白色蒸汽
     this.plumeHot.set(cls === 'recent' ? 0xff6a1f : cls === 'c20' ? 0xffa25a : 0xeef2f5);
     this.plumeSmoke.set(cls === 'recent' ? 0x6f757c : cls === 'c20' ? 0x9aa1a8 : 0xdfe5ea);
     this.plumeOrigin.copy(p);
@@ -450,12 +698,15 @@ export class VolcanoLayer {
     this.plume.visible = true;
   }
 
-  /** 选中火山的屏幕坐标，用于定位 HTML 标签 */
   getScreenPosition(index, out) {
     if (index < 0) return false;
     const p = this.positions[index];
     const cam = this.globe.camera.position;
     if (p.dot(_screenVec.copy(cam).sub(p)) <= 0) return false;
+    if (this._spikeDeploy > 0.2) {
+      _tipVec.copy(p).normalize().multiplyScalar(1.002 + this.spikeHeights[index] * this._spikeDeploy);
+      return this.globe.toScreen(_tipVec, out);
+    }
     return this.globe.toScreen(p, out);
   }
 
@@ -463,9 +714,24 @@ export class VolcanoLayer {
     const globe = this.globe;
     const dpr = globe.renderer.getPixelRatio();
     const dist = globe.distance;
-    const scale = THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 1.22, 4.6, 1.75, 0.85), 0.85, 1.75);
-    this.material.uniforms.uScale.value = scale;
+    const baseScale = THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 1.22, 4.6, 1.75, 0.85), 0.85, 1.75);
+    const markerShrink = this._visualStyle === 'spikes' ? 0.55 : 1.0;
+    this.material.uniforms.uScale.value = baseScale * markerShrink;
     this.material.uniforms.uPixelRatio.value = dpr;
+    if (!globe.reducedMotion) this.material.uniforms.uTime.value = time;
+
+    // 3D 光柱平滑升降过渡
+    if (Math.abs(this._spikeTarget - this._spikeDeploy) > 0.004) {
+      this._spikeDeploy += (this._spikeTarget - this._spikeDeploy) * Math.min(1, dt * 6.5);
+      this.spikeMaterial.uniforms.uDeploy.value = this._spikeDeploy;
+    } else if (this._spikeDeploy !== this._spikeTarget) {
+      this._spikeDeploy = this._spikeTarget;
+      this.spikeMaterial.uniforms.uDeploy.value = this._spikeDeploy;
+      if (this._spikeDeploy === 0 && this.spikes) this.spikes.visible = false;
+    }
+    if (this.spikes?.visible && !globe.reducedMotion) {
+      this.spikeMaterial.uniforms.uTime.value = time;
+    }
 
     for (const ring of [this.hoverRing, this.selectRing, this.pingRing]) {
       ring.material.uniforms.uPixelRatio.value = dpr;
@@ -473,16 +739,16 @@ export class VolcanoLayer {
 
     if (this.selectedIndex >= 0) {
       const pulse = 1 + 0.12 * Math.sin(time * 5);
-      this.selectRing.material.uniforms.uSize.value = 30 * scale * pulse;
+      this.selectRing.material.uniforms.uSize.value = 30 * baseScale * pulse;
       const phase = (time * 0.7) % 1;
-      this.pingRing.material.uniforms.uSize.value = (26 + phase * 52) * scale;
+      this.pingRing.material.uniforms.uSize.value = (26 + phase * 52) * baseScale;
       this.pingRing.material.uniforms.uOpacity.value = (1 - phase) * 0.9;
 
-      // 喷发羽流粒子
       const n = this.plumeNormal;
       const u = this.plumeU;
       const w = this.plumeW;
       const o = this.plumeOrigin;
+      const tipLift = this._spikeDeploy > 0.05 ? this.spikeHeights[this.selectedIndex] * this._spikeDeploy : 0;
       const hot = this.plumeHot;
       const smoke = this.plumeSmoke;
       const intensity = this.plumeIntensity;
@@ -492,11 +758,11 @@ export class VolcanoLayer {
         const s = this.plumeSeeds[i];
         const age = (time + s.offset) % s.life;
         const k = age / s.life;
-        const h = s.speed * age * (0.7 + intensity * 0.5);
-        const spread = (0.003 + h * 0.42) * s.radial;
+        const h = tipLift + s.speed * age * (0.7 + intensity * 0.5);
+        const spread = (0.003 + (h - tipLift) * 0.42) * s.radial;
         const ca = Math.cos(s.angle) * spread;
         const sa = Math.sin(s.angle) * spread;
-        const drift = h * 0.35;
+        const drift = (h - tipLift) * 0.35;
         this.plumePos[i * 3] = o.x + n.x * h + u.x * (ca + drift) + w.x * sa;
         this.plumePos[i * 3 + 1] = o.y + n.y * h + u.y * (ca + drift) + w.y * sa;
         this.plumePos[i * 3 + 2] = o.z + n.z * h + u.z * (ca + drift) + w.z * sa;

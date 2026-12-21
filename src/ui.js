@@ -7,6 +7,7 @@ import {
   activityClass,
   elevationBand,
   formatCoords,
+  formatActivityYear,
   formatElevation,
   formatYear,
   tCountry,
@@ -23,19 +24,23 @@ import { amapUrl, haversineKm } from './coords.js';
 import { GLOSSARY, SHORTCUTS } from './glossary.js';
 import { addVisited, emptyPassport, evaluateBadges, loadPassport, markBadges, passportStats, savePassport } from './passport.js';
 import { buildQuiz } from './quiz.js';
-import { createAmbientAudio } from './audio.js';
 import { activityScore, similarVolcanoes } from './metrics.js';
 import { platformLinks, satelliteLinks, curatedLinks } from './links.js';
 import { TIMELINE_EVENTS, getVolcanoStory } from './stories.js';
+import { VEI_SPECS, getWindBelt, buildTectonicSvg } from './geophysics.js';
+import { buildScaleSkylineSvg } from './skyline.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
+const FAV_STORAGE_KEY = 'volcano-globe-favorites';
+const ARCHIVE_IDS = new Set([
+  '211020', '273083', '264040', '262000', '321050', '243040',
+  '283030', '305060', '332010', '211060', '372020', '223030'
+]);
 
-// 媒体地址既可能是绝对 URL（外部托管），也可能是相对文件名（仓库内旧布局）
 const isAbsoluteUrl = (value) => /^https?:\/\//i.test(value || '');
 const resolveMediaUrl = (value, dir = 'videos/') =>
   value ? (isAbsoluteUrl(value) ? value : `${BASE}${dir}${value}`) : null;
-// 加载失败时回退到旧的仓库内路径 /videos/<文件名>，保证迁移期平滑切换
 const legacyVideoUrl = (src) => {
   if (!src) return null;
   let name;
@@ -52,33 +57,27 @@ const legacyVideoUrl = (src) => {
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+function shortTectonicTag(ts) {
+  if (!ts) return '';
+  if (/Subduction/i.test(ts)) return '俯冲带';
+  if (/Rift/i.test(ts)) return '裂谷带';
+  if (/Intraplate/i.test(ts)) return '板内热点';
+  return '';
+}
+
+function compassBearingZh(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLon = toRad(lon2 - lon1);
+  const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+  const brng = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  const dirs = ['正北', '东北', '正东', '东南', '正南', '西南', '正西', '西北'];
+  return dirs[Math.round(brng / 45) % 8];
+}
+
 export class UI {
-  /**
-   * @param {object} options
-   * @param {Array<object>} options.list 火山基础数据
-   * @param {() => Promise<object>} [options.loadDetails] 按需加载详情数据
-   * @param {(v: object) => void} options.onSelect
-   * @param {() => void} options.onClose
-   * @param {(v: object) => void} options.onLocate
-   * @param {() => void} options.onLayoutChange
-   * @param {() => Promise<object>} [options.loadSummaries]
-   * @param {(v: object) => void} [options.onTerrain]
-   * @param {() => void} [options.onTerrainClose]
-   * @param {() => void} [options.onTourToggle]
-   * @param {() => void} [options.onTourPrev]
-   * @param {() => void} [options.onTourNext]
-   * @param {(index: number) => void} [options.onTourStep]
-   * @param {() => void} [options.onTourClose]
-   * @param {() => void} [options.onStoryScrollToggle]
-   * @param {() => void} [options.onPresentToggle]
-   * @param {(index: number) => void} [options.onStoryChapter]
-   * @param {(event: object) => void} [options.onTimelineEvent]
-   * @param {(mode: string) => void} [options.onTimelineWindow]
-   * @param {(mode: string) => void} [options.onEncodingChange]
-   * @param {(mode: string) => void} [options.onLayerModeChange]
-   * @param {(predicate: (v: object) => boolean) => void} [options.onFilterChange]
-   * @param {object} [options.meta] 数据来源与口径元数据
-   */
   constructor({
     list,
     loadDetails,
@@ -88,6 +87,7 @@ export class UI {
     onLayoutChange,
     loadSummaries,
     onWander,
+    onAudioToggle,
     onTerrain,
     onTerrainClose,
     onTourToggle,
@@ -103,6 +103,14 @@ export class UI {
     onEncodingChange,
     onLayerModeChange,
     onFilterChange,
+    getNearestPlate,
+    ensurePlates,
+    onSimulateEruption,
+    onStopSimulation,
+    getSimulationState,
+    onRadarArcs,
+    onCompareArc,
+    getCommands,
     meta
   }) {
     this.list = list;
@@ -110,6 +118,8 @@ export class UI {
     this.onClose = onClose;
     this.onLocate = onLocate;
     this.onLayoutChange = onLayoutChange;
+    this.onWander = onWander || null;
+    this.onAudioToggle = onAudioToggle || null;
     this.onTerrain = onTerrain || null;
     this.onTerrainClose = onTerrainClose || null;
     this.onTourToggle = onTourToggle || null;
@@ -125,22 +135,31 @@ export class UI {
     this.onEncodingChange = onEncodingChange || null;
     this.onLayerModeChange = onLayerModeChange || null;
     this.onFilterChange = onFilterChange || null;
+    this.getNearestPlate = getNearestPlate || (() => null);
+    this.ensurePlates = ensurePlates || (() => Promise.resolve());
+    this.onSimulateEruption = onSimulateEruption || null;
+    this.onStopSimulation = onStopSimulation || null;
+    this.getSimulationState = getSimulationState || (() => ({ active: false, vei: 6, volcanoId: null }));
+    this.onRadarArcs = onRadarArcs || null;
+    this.onCompareArc = onCompareArc || null;
+    this.getCommands = getCommands || (() => []);
     this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
-    this.onWander = onWander || null;
     this.loadDetails = loadDetails || (() => Promise.resolve({}));
     this.passport = loadPassport();
     this.quiz = null;
-    this.ambient = null;
     this.details = null;
     this._storyChapters = [];
     this.summaries = null;
 
     this.tab = 'featured';
     this.detailView = 'overview';
+    this.simVei = 6;
+    this.radarLinksOn = true;
     this.query = '';
     this.filters = { country: '', activity: '', region: '', elevation: '' };
     this.encoding = 'activity';
+    this.favorites = this._loadFavorites();
     this.compareIds = [
       this.list.find((v) => v.id === '211020')?.id || this.list[0]?.id,
       this.list.find((v) => v.id === '273083')?.id || this.list[1]?.id
@@ -153,9 +172,11 @@ export class UI {
     this.clips = [];
     this.currentClip = null;
     this.renderToken = 0;
+    this.cmdItems = [];
+    this.cmdIndex = 0;
 
     for (const v of list) {
-      v._s = [v.n, v.zh, v.py, v.c, tCountry(v.c), v.r, tRegion(v.r), v.sr, tSubregion(v.sr)]
+      v._s = [v.n, v.zh, v.py, v.c, tCountry(v.c), v.r, tRegion(v.r), v.sr, tSubregion(v.sr), v.id]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
@@ -178,6 +199,8 @@ export class UI {
       tooltip: document.getElementById('tooltip'),
       label: document.getElementById('marker-label'),
       stats: document.getElementById('stats'),
+      telemetryVisible: document.getElementById('telemetry-visible'),
+      passportLvlBadge: document.getElementById('passport-lvl-badge'),
       rotate: document.getElementById('toggle-rotate'),
       modal: document.getElementById('video-modal'),
       dataModal: document.getElementById('data-modal'),
@@ -188,10 +211,13 @@ export class UI {
       passportBody: document.getElementById('passport-body'),
       quizModal: document.getElementById('quiz-modal'),
       quizBody: document.getElementById('quiz-body'),
-      toast: document.getElementById('toast'),
       archiveModal: document.getElementById('archive-modal'),
       archiveBody: document.getElementById('archive-body'),
       dailyContent: document.getElementById('daily-content'),
+      toast: document.getElementById('toast'),
+      cmdModal: document.getElementById('cmd-modal'),
+      cmdInput: document.getElementById('cmd-input'),
+      cmdResults: document.getElementById('cmd-results'),
       player: document.getElementById('video-player'),
       videoEmpty: document.getElementById('video-empty'),
       videoTabs: document.getElementById('video-tabs'),
@@ -225,16 +251,52 @@ export class UI {
       .sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'));
     if (this.el.region) {
       this.el.region.innerHTML =
-        '<option value="">全部地区</option>' +
+        '<option value="">全部火山区</option>' +
         regions.map(([r, zh]) => `<option value="${esc(r)}">${esc(zh)}</option>`).join('');
     }
 
     this._bind();
+    this._syncPassportBadge();
     this._renderLegend();
     this._renderTimelineEvents();
-    setTimeout(() => this.renderDaily(), 1800);
+    setTimeout(() => this.renderDaily(), 1500);
     this.renderList();
     this._loadVideos();
+  }
+
+  _syncPassportBadge() {
+    if (!this.el.passportLvlBadge) return;
+    const stats = passportStats(this.passport, this.list);
+    this.el.passportLvlBadge.textContent = `Lv.${stats.level}`;
+  }
+
+  _loadFavorites() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FAV_STORAGE_KEY) || '[]');
+      return new Set(Array.isArray(raw) ? raw.map(String) : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  _saveFavorites() {
+    try {
+      localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify([...this.favorites]));
+    } catch { /* 忽略隐私模式限制 */ }
+  }
+
+  toggleFavorite(id) {
+    if (!id) return false;
+    if (this.favorites.has(id)) this.favorites.delete(id);
+    else this.favorites.add(id);
+    this._saveFavorites();
+    if (this.tab === 'favorites') this.renderList();
+    return this.favorites.has(id);
+  }
+
+  setVisibleTelemetry(count) {
+    if (!this.el.telemetryVisible) return;
+    this.el.telemetryVisible.textContent = `${count} / ${this.list.length}`;
   }
 
   _bind() {
@@ -319,10 +381,12 @@ export class UI {
       if (e.target.closest('[data-action="locate"]')) {
         const v = this.list.find((x) => x.id === this.selectedId);
         if (v) this.onLocate(v);
+        return;
       }
       if (e.target.closest('[data-action="terrain"]')) {
         const v = this.list.find((x) => x.id === this.selectedId);
         if (v) this.onTerrain?.(v);
+        return;
       }
       if (e.target.closest('[data-action="archive"]')) {
         this.openArchive(this.selectedId);
@@ -332,9 +396,55 @@ export class UI {
         this.openDataModal(this.selectedId);
         return;
       }
+      if (e.target.closest('[data-action="favorite"]')) {
+        const btn = e.target.closest('[data-action="favorite"]');
+        const fav = this.toggleFavorite(this.selectedId);
+        btn.classList.toggle('is-fav', fav);
+        btn.textContent = fav ? '★ 已星标' : '☆ 星标';
+        return;
+      }
       if (e.target.closest('[data-action="copy-link"]')) {
         const btn = e.target.closest('[data-action="copy-link"]');
         this._copyShareLink(btn);
+        return;
+      }
+      const veiBtn = e.target.closest('[data-sim-vei]');
+      if (veiBtn) {
+        this.simVei = Number(veiBtn.dataset.simVei) || 6;
+        if (this.currentV) {
+          this._renderGeophysicsPane(this.currentV);
+          const simState = this.getSimulationState();
+          if (simState.active && simState.volcanoId === this.currentV.id) {
+            this.onSimulateEruption?.(this.currentV, this.simVei);
+            this._renderGeophysicsPane(this.currentV);
+          }
+        }
+        return;
+      }
+      if (e.target.closest('[data-action="sim-start"]')) {
+        if (this.currentV) {
+          this.onSimulateEruption?.(this.currentV, this.simVei);
+          this._renderGeophysicsPane(this.currentV);
+        }
+        return;
+      }
+      if (e.target.closest('[data-action="sim-stop"]')) {
+        this.onStopSimulation?.();
+        if (this.currentV) this._renderGeophysicsPane(this.currentV);
+        return;
+      }
+      if (e.target.closest('[data-action="toggle-radar-arcs"]')) {
+        this.radarLinksOn = !this.radarLinksOn;
+        if (this.currentV) {
+          this._syncRadarArcs(this.currentV);
+          this._renderGeophysicsPane(this.currentV);
+        }
+        return;
+      }
+      const neighborBtn = e.target.closest('[data-neighbor-id]');
+      if (neighborBtn) {
+        const target = this.list.find((x) => x.id === neighborBtn.dataset.neighborId);
+        if (target) this.onSelect(target);
       }
     });
 
@@ -343,7 +453,7 @@ export class UI {
       (e) => {
         if (e.target.tagName === 'IMG') {
           const fig = e.target.closest('.photo');
-          if (fig) fig.outerHTML = '<div class="video-placeholder">照片加载失败，可前往 GVP 页面查看。</div>';
+          if (fig) fig.outerHTML = '<div class="video-placeholder">照片加载失败，可前往 GVP 档案页查看。</div>';
         }
         if (e.target.tagName === 'VIDEO') {
           const video = e.target;
@@ -364,40 +474,87 @@ export class UI {
       true
     );
 
-    document.getElementById('btn-sidebar').addEventListener('click', () => {
+    document.getElementById('btn-sidebar')?.addEventListener('click', () => {
       el.sidebar.classList.toggle('is-open');
+    });
+
+    // 点击外部自动收起底栏光学参数浮层
+    document.addEventListener('pointerdown', (e) => {
+      const pop = document.getElementById('studio-popover');
+      if (pop?.open && !pop.contains(e.target)) pop.open = false;
+    });
+
+    document.getElementById('btn-cmd')?.addEventListener('click', () => this.openCommandPalette());
+    el.cmdModal?.addEventListener('click', (e) => {
+      if (e.target === el.cmdModal) this.closeCommandPalette();
+    });
+    el.cmdInput?.addEventListener('input', () => {
+      this.cmdIndex = 0;
+      this._renderCommandResults();
+    });
+    el.cmdInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (this.cmdItems.length) {
+          this.cmdIndex = (this.cmdIndex + 1) % this.cmdItems.length;
+          this._syncCommandHighlight();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (this.cmdItems.length) {
+          this.cmdIndex = (this.cmdIndex - 1 + this.cmdItems.length) % this.cmdItems.length;
+          this._syncCommandHighlight();
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        this._executeCommandItem(this.cmdItems[this.cmdIndex]);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeCommandPalette();
+      }
+    });
+    el.cmdResults?.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-cmd-idx]');
+      if (row) this._executeCommandItem(this.cmdItems[Number(row.dataset.cmdIdx)]);
     });
 
     document.getElementById('btn-video').addEventListener('click', () => this.openVideoModal());
     document.getElementById('video-close').addEventListener('click', () => this.closeVideoModal());
-    document.getElementById('toggle-audio').addEventListener('click', (e) => {
-      const btn = e.currentTarget;
-      this.ambient = this.ambient || createAmbientAudio();
-      const on = this.ambient.toggle();
-      btn.classList.toggle('is-on', on);
-      btn.setAttribute('aria-pressed', String(on));
-    });
-    document.getElementById('btn-wander').addEventListener('click', () => this.onWander?.());
-    document.getElementById('btn-quiz').addEventListener('click', () => this.openQuiz());
-    document.getElementById('btn-passport').addEventListener('click', () => this.openPassport());
-    document.getElementById('btn-glossary').addEventListener('click', () => this.openGlossary());
+    document.getElementById('toggle-audio')?.addEventListener('click', () => this.onAudioToggle?.());
+    document.getElementById('btn-wander')?.addEventListener('click', () => this.onWander?.());
+    document.getElementById('btn-quiz')?.addEventListener('click', () => this.openQuiz());
+    document.getElementById('btn-passport')?.addEventListener('click', () => this.openPassport());
+    document.getElementById('btn-glossary')?.addEventListener('click', () => this.openGlossary());
     document.getElementById('btn-insights').addEventListener('click', () => this.openDataModal());
     document.getElementById('data-close').addEventListener('click', () => { el.dataModal.hidden = true; });
-    document.getElementById('glossary-close').addEventListener('click', () => { el.glossaryModal.hidden = true; });
-    document.getElementById('passport-close').addEventListener('click', () => { el.passportModal.hidden = true; });
-    document.getElementById('quiz-close').addEventListener('click', () => { el.quizModal.hidden = true; });
-    document.getElementById('archive-close').addEventListener('click', () => { el.archiveModal.hidden = true; });
-    for (const modal of [el.glossaryModal, el.passportModal, el.quizModal, el.archiveModal]) {
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.hidden = true;
-      });
-    }
-    el.passportBody.addEventListener('click', (e) => this._onPassportAction(e));
-    el.quizBody.addEventListener('click', (e) => this._onQuizAction(e));
-    el.archiveBody.addEventListener('click', (e) => this._onArchiveAction(e));
-    el.dailyContent.addEventListener('click', (e) => {
+    document.getElementById('glossary-close')?.addEventListener('click', () => { el.glossaryModal.hidden = true; });
+    document.getElementById('passport-close')?.addEventListener('click', () => { el.passportModal.hidden = true; });
+    document.getElementById('quiz-close')?.addEventListener('click', () => { el.quizModal.hidden = true; });
+    document.getElementById('archive-close')?.addEventListener('click', () => { el.archiveModal.hidden = true; });
+
+    el.glossaryModal?.addEventListener('click', (e) => {
+      if (e.target === el.glossaryModal) el.glossaryModal.hidden = true;
+    });
+    el.passportModal?.addEventListener('click', (e) => {
+      if (e.target === el.passportModal) el.passportModal.hidden = true;
+    });
+    el.quizModal?.addEventListener('click', (e) => {
+      if (e.target === el.quizModal) el.quizModal.hidden = true;
+    });
+    el.archiveModal?.addEventListener('click', (e) => {
+      if (e.target === el.archiveModal) el.archiveModal.hidden = true;
+    });
+
+    el.passportBody?.addEventListener('click', (e) => this._onPassportAction(e));
+    el.quizBody?.addEventListener('click', (e) => this._onQuizAction(e));
+    el.archiveBody?.addEventListener('click', (e) => this._onArchiveAction(e));
+    el.dailyContent?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-daily-mystery]');
-      if (btn) this.openArchive(btn.dataset.dailyMystery);
+      if (!btn) return;
+      const vid = btn.dataset.dailyMystery;
+      const v = this.list.find((item) => item.id === vid);
+      if (v) this.onSelect?.(v);
+      this.openArchive(vid, { mysteryId: btn.dataset.mysteryId });
     });
 
     el.btnTour?.addEventListener('click', () => this.onTourToggle?.());
@@ -426,6 +583,25 @@ export class UI {
       this.compareIds[side === 'a' ? 0 : 1] = e.target.value;
       this._renderCompare();
     });
+    el.dataBody.addEventListener('click', (e) => {
+      const scatterPt = e.target.closest('[data-jump-volcano]');
+      if (scatterPt) {
+        const v = this.list.find((item) => item.id === scatterPt.dataset.jumpVolcano);
+        if (v) {
+          el.dataModal.hidden = true;
+          this.onSelect(v);
+        }
+        return;
+      }
+      if (e.target.closest('[data-action="compare-globe-arc"]')) {
+        const a = this.list.find((v) => v.id === this.compareIds[0]);
+        const b = this.list.find((v) => v.id === this.compareIds[1]);
+        if (a && b && a.id !== b.id) {
+          el.dataModal.hidden = true;
+          this.onCompareArc?.(a, b);
+        }
+      }
+    });
     el.modal.addEventListener('click', (e) => {
       if (e.target === el.modal) this.closeVideoModal();
     });
@@ -452,51 +628,62 @@ export class UI {
     });
 
     document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
+        else this.openCommandPalette();
+        return;
+      }
       if (e.key === 'Escape') {
         const terrainModal = document.getElementById('terrain-modal');
-        if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
+        if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
+        else if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
         else if (el.tourCard && !el.tourCard.hidden) this.onTourClose?.();
-        else if (!el.archiveModal.hidden) el.archiveModal.hidden = true;
-        else if (!el.quizModal.hidden) el.quizModal.hidden = true;
-        else if (!el.passportModal.hidden) el.passportModal.hidden = true;
-        else if (!el.glossaryModal.hidden) el.glossaryModal.hidden = true;
+        else if (el.archiveModal && !el.archiveModal.hidden) el.archiveModal.hidden = true;
+        else if (el.quizModal && !el.quizModal.hidden) el.quizModal.hidden = true;
+        else if (el.passportModal && !el.passportModal.hidden) el.passportModal.hidden = true;
+        else if (el.glossaryModal && !el.glossaryModal.hidden) el.glossaryModal.hidden = true;
         else if (!el.dataModal.hidden) el.dataModal.hidden = true;
         else if (!el.modal.hidden) this.closeVideoModal();
         else if (this.detailOpen) this.onClose();
         return;
       }
       const typing = e.target?.closest?.('input, textarea, select, [contenteditable="true"]');
-      if (!typing && (e.key === '/' || e.key === '?')) {
+      if (!typing && (e.key === '/' || e.key === '?') && el.cmdModal?.hidden) {
         e.preventDefault();
-        if (e.key === '?') this.openGlossary();
-        else {
+        if (e.key === '?') {
+          this.openGlossary();
+        } else {
+          document.body.classList.remove('drawer-collapsed');
+          this.onLayoutChange?.();
           el.dataModal.hidden = true;
-          el.glossaryModal.hidden = true;
+          if (el.glossaryModal) el.glossaryModal.hidden = true;
           el.search.focus();
         }
         return;
       }
-      // 弹窗打开时把 Tab 焦点限制在当前弹窗内
       if (e.key === 'Tab') {
         const storyScroll = document.getElementById('story-scroll');
         const terrainModal = document.getElementById('terrain-modal');
-        const dialog = !el.modal.hidden
-          ? el.modal
-          : !el.archiveModal.hidden
-            ? el.archiveModal.querySelector('.data-dialog')
-            : !el.quizModal.hidden
-              ? el.quizModal.querySelector('.data-dialog')
-            : !el.passportModal.hidden
-              ? el.passportModal.querySelector('.data-dialog')
-              : !el.glossaryModal.hidden
-                ? el.glossaryModal.querySelector('.data-dialog')
-            : !el.dataModal.hidden
-              ? el.dataModal.querySelector('.data-dialog')
-              : storyScroll && !storyScroll.hidden
-              ? storyScroll
-              : terrainModal && !terrainModal.hidden
-                ? terrainModal.querySelector('.terrain-dialog')
-                : null;
+        const dialog = el.cmdModal && !el.cmdModal.hidden
+          ? el.cmdModal.querySelector('.cmd-dialog')
+          : !el.modal.hidden
+            ? el.modal
+            : el.archiveModal && !el.archiveModal.hidden
+              ? el.archiveModal.querySelector('.data-dialog')
+              : el.quizModal && !el.quizModal.hidden
+                ? el.quizModal.querySelector('.data-dialog')
+                : el.passportModal && !el.passportModal.hidden
+                  ? el.passportModal.querySelector('.data-dialog')
+                  : el.glossaryModal && !el.glossaryModal.hidden
+                    ? el.glossaryModal.querySelector('.data-dialog')
+                    : !el.dataModal.hidden
+                      ? el.dataModal.querySelector('.data-dialog')
+                      : storyScroll && !storyScroll.hidden
+                        ? storyScroll
+                        : terrainModal && !terrainModal.hidden
+                          ? terrainModal.querySelector('.terrain-dialog')
+                          : null;
         if (!dialog) return;
         const focusables = [...dialog.querySelectorAll(
           'button:not([disabled]), video[controls], a[href], input, select, [tabindex]:not([tabindex="-1"])'
@@ -515,6 +702,96 @@ export class UI {
     });
   }
 
+  /* ---------- 全局命令面板 (Ctrl+K) ---------- */
+
+  openCommandPalette() {
+    const { el } = this;
+    if (!el.cmdModal) return;
+    this._cmdPrevFocus = document.activeElement;
+    el.cmdModal.hidden = false;
+    el.cmdInput.value = '';
+    this.cmdIndex = 0;
+    this._renderCommandResults();
+    el.cmdInput.focus();
+  }
+
+  closeCommandPalette() {
+    const { el } = this;
+    if (!el.cmdModal || el.cmdModal.hidden) return;
+    el.cmdModal.hidden = true;
+    this._cmdPrevFocus?.focus?.();
+  }
+
+  _renderCommandResults() {
+    const { el } = this;
+    if (!el.cmdResults) return;
+    const q = el.cmdInput.value.trim().toLowerCase();
+    const commands = this.getCommands();
+
+    const matchedCmds = commands
+      .filter((c) => !q || c.label.toLowerCase().includes(q) || (c.keywords || '').toLowerCase().includes(q))
+      .slice(0, q ? 5 : 8)
+      .map((c) => ({ type: 'cmd', ...c }));
+
+    const matchedVolcanoes = (q
+      ? this.list.filter((v) => v._s.includes(q))
+      : this.list.filter((v) => v.ft)
+    )
+      .slice(0, 14)
+      .map((v) => ({ type: 'volcano', volcano: v }));
+
+    this.cmdItems = [...matchedCmds, ...matchedVolcanoes];
+    this.cmdIndex = Math.min(this.cmdIndex, Math.max(0, this.cmdItems.length - 1));
+
+    if (!this.cmdItems.length) {
+      el.cmdResults.innerHTML = '<div class="cmd-empty">未找到匹配的观测指令或火山</div>';
+      return;
+    }
+
+    el.cmdResults.innerHTML = this.cmdItems
+      .map((item, idx) => {
+        if (item.type === 'cmd') {
+          return `
+            <button type="button" class="cmd-item ${idx === this.cmdIndex ? 'is-selected' : ''}" data-cmd-idx="${idx}" role="option">
+              <span class="cmd-badge">指令</span>
+              <span class="cmd-main">
+                <b>${esc(item.label)}</b>
+                <small>${esc(item.desc || '')}</small>
+              </span>
+              ${item.shortcut ? `<kbd>${esc(item.shortcut)}</kbd>` : ''}
+            </button>`;
+        }
+        const v = item.volcano;
+        const cls = activityClass(v.y);
+        return `
+          <button type="button" class="cmd-item ${idx === this.cmdIndex ? 'is-selected' : ''}" data-cmd-idx="${idx}" role="option">
+            <span class="dot" style="background:${cls.color};color:${cls.color}"></span>
+            <span class="cmd-main">
+              <b>${esc(v.zh || v.n)} <small>${esc(v.n)}</small></b>
+              <small>${esc(tCountry(v.c))} · ${esc(tType(v.t))} · ${esc(formatElevation(v.el))} · 最近 ${esc(formatActivityYear(v))}</small>
+            </span>
+            <span class="cmd-id">#${esc(v.id)}</span>
+          </button>`;
+      })
+      .join('');
+  }
+
+  _syncCommandHighlight() {
+    const rows = this.el.cmdResults?.querySelectorAll('[data-cmd-idx]') || [];
+    rows.forEach((r, i) => {
+      const on = i === this.cmdIndex;
+      r.classList.toggle('is-selected', on);
+      if (on) r.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  _executeCommandItem(item) {
+    if (!item) return;
+    this.closeCommandPalette();
+    if (item.type === 'cmd') item.run?.();
+    else if (item.type === 'volcano') this.onSelect(item.volcano);
+  }
+
   _renderLegend() {
     const meta = this.meta;
     const definitions = meta?.definitions || [
@@ -525,12 +802,12 @@ export class UI {
     const legendItems = this.encoding === 'evidence'
       ? [
           ['有喷发观测记录', '#ff3d2e'], ['喷发年代已测定', '#ff8a1f'],
-          ['证据可信', '#ffc83d'], ['证据存疑', '#93a1b5'], ['全新世扰动', '#5b8fff']
+          ['证据可信', '#ffc83d'], ['证据存疑', '#93a1b5'], ['全新世扰动', '#3ce4ff']
         ]
       : this.encoding === 'type'
         ? [
-            ['层状火山', '#ff6a3d'], ['盾状火山', '#5b8fff'], ['破火山口', '#ffc83d'],
-            ['火山场', '#8ef0c0'], ['其他类型', '#c9a7ff']
+            ['层状火山', '#ff5a28'], ['盾状火山', '#4da6ff'], ['破火山口', '#f5b971'],
+            ['火山场', '#7ef2c2'], ['其他类型', '#c9a7ff']
           ]
         : ACTIVITY_CLASSES.map((c) => [c.label, c.color]);
     const modeInfo = ENCODING_MODES.find((m) => m.key === this.encoding) || ENCODING_MODES[0];
@@ -540,7 +817,7 @@ export class UI {
         ${legendItems.map(([label, color]) => `<div class="legend-item"><span class="dot" style="background:${color};color:${color}"></span>${esc(label)}</div>`).join('')}
       </div>
       <details class="legend-note">
-        <summary>口径与来源 · ${esc(DATA_TERMS.notRealtime)}</summary>
+        <summary>数据口径 · ${esc(DATA_TERMS.notRealtime)}</summary>
         <div class="legend-note-body">
           <p>${esc(meta?.source?.note || '数据来源：史密森尼全球火山计划（GVP）公开数据。')}</p>
           <dl>${definitions.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
@@ -551,7 +828,6 @@ export class UI {
       </details>`;
   }
 
-  /** 在时间轴刻度层叠加著名喷发事件节点 */
   _renderTimelineEvents() {
     const host = this.el.timelineEvents;
     const range = document.getElementById('timeline-range');
@@ -578,7 +854,6 @@ export class UI {
     });
   }
 
-  /** 生成滚动叙事章节内容；图片复用详情数据，不新增请求 */
   renderScrollStory(chapters, details = {}) {
     const host = document.querySelector('#story-scroll [data-story-content]');
     if (!host) return;
@@ -606,7 +881,6 @@ export class UI {
     }).join('');
   }
 
-  /** 详情数据到位后，把故事章节的占位图替换为对应火山的实拍图 */
   updateScrollStoryDetails(details) {
     if (!details || !this._storyChapters?.length) return;
     const host = document.querySelector('#story-scroll [data-story-content]');
@@ -628,7 +902,6 @@ export class UI {
     });
   }
 
-  /** 精选故事卡与每日聚焦：按本地日期稳定选择，不制造实时喷发含义 */
   renderFeaturedStories(chapters) {
     const host = document.getElementById('featured-stories');
     if (!host || !chapters.length) return;
@@ -651,43 +924,45 @@ export class UI {
     }).join('');
   }
 
-  /** 设置统计文字，数字带滚动入场动画 */
+  async renderDaily() {
+    const host = this.el.dailyContent;
+    if (!host) return;
+    try {
+      const [triviaMod, narrativeMod] = await Promise.all([
+        import('./trivia.js'),
+        import('./narrative.js')
+      ]);
+      const fact = triviaMod.getDailyTrivia();
+      const mystery = narrativeMod.getDailyMystery();
+      host.innerHTML = `
+        <div class="daily-card">
+          <span class="daily-tag">冷知识 · ${esc(fact?.category || '火山')}</span>
+          <p>${esc(fact?.text || '')}</p>
+        </div>
+        <button class="daily-card daily-mystery" type="button" data-daily-mystery="${esc(mystery?.volcanoId || '')}" data-mystery-id="${esc(mystery?.id || '')}">
+          <span class="daily-tag">每日一谜</span>
+          <b>${esc(mystery?.question || '今天的谜题')}</b>
+          <small>翻开深度档案 →</small>
+        </button>`;
+    } catch (err) {
+      console.warn(err);
+    }
+  }
+
   setStats(text) {
     const el = this.el.stats;
-    // 拆出数字与文字，逐帧插值让数字滚动到目标值
-    const parts = String(text).split(/(\d+)/);
-    const numbers = parts.filter((p) => /^\d+$/.test(p)).map(Number);
-    if (!numbers.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      el.textContent = text;
-      return;
-    }
-    const start = performance.now();
-    const dur = 1100;
-    const ease = (t) => 1 - Math.pow(1 - t, 3);
-    const frame = (now) => {
-      const t = Math.min((now - start) / dur, 1);
-      const e = ease(t);
-      let idx = 0;
-      el.innerHTML = parts.map((p) => {
-        if (/^\d+$/.test(p)) {
-          const target = numbers[idx++];
-          return `<b class="stat-num">${Math.round(target * e)}</b>`;
-        }
-        return p;
-      }).join('');
-      if (t < 1) requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
+    if (!el) return;
+    el.textContent = text;
   }
 
   setAutoRotate(on) {
+    if (!this.el.rotate) return;
     this.el.rotate.classList.toggle('is-on', on);
     this.el.rotate.setAttribute('aria-pressed', String(on));
   }
 
-  /** 切换详情面板的概览 / 故事视图 */
   setDetailView(view) {
-    const target = view === 'story' ? 'story' : 'overview';
+    const target = view === 'story' ? 'story' : view === 'geophysics' ? 'geophysics' : 'overview';
     this.detailView = target;
     for (const tab of this.el.detail.querySelectorAll('[data-detail-tab]')) {
       const active = tab.dataset.detailTab === target;
@@ -696,6 +971,19 @@ export class UI {
     }
     for (const pane of this.el.detail.querySelectorAll('[data-detail-view]')) {
       pane.hidden = pane.dataset.detailView !== target;
+    }
+    if (target === 'geophysics' && this.currentV) {
+      const v = this.currentV;
+      this._renderGeophysicsPane(v);
+      this._syncRadarArcs(v);
+      if (!this.getNearestPlate(v.la, v.lo)) {
+        this.ensurePlates().then(() => {
+          if (this.currentV?.id === v.id) {
+            this._renderGeophysicsPane(v);
+            this._syncRadarArcs(v);
+          }
+        });
+      }
     }
     this.onLayoutChange?.();
   }
@@ -706,19 +994,28 @@ export class UI {
     this.el.btnTour.setAttribute('aria-pressed', String(Boolean(active)));
   }
 
-  /* ---------- 列表 ---------- */
+  showToast(message) {
+    const el = this.el.toast;
+    if (!el) return;
+    el.innerHTML = message;
+    el.hidden = false;
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
+  }
 
-  /** 生成当前列表筛选谓词，同时供图层过滤复用 */
+  /* ---------- 火山列表（带高程比例微柱条与构造标签） ---------- */
+
   _filterPredicate() {
     const q = this.query.trim().toLowerCase();
     const { country, activity, region, elevation } = this.filters;
     return (v) => {
-      // 搜索优先于标签页（保持原有语义），筛选条件与两者叠加
       if (q) {
         if (!v._s.includes(q)) return false;
       } else if (this.tab === 'featured' && !v.ft) {
         return false;
       } else if (this.tab === 'recent' && !(v.y !== null && v.y >= 2000)) {
+        return false;
+      } else if (this.tab === 'favorites' && !this.favorites.has(v.id)) {
         return false;
       }
       if (country && v.c !== country) return false;
@@ -745,6 +1042,14 @@ export class UI {
     const frag = document.createDocumentFragment();
     for (const v of slice) {
       const cls = activityClass(v.y);
+      const isFav = this.favorites.has(v.id);
+      const isSub = typeof v.el === 'number' && v.el < 0;
+      const elevPct = typeof v.el === 'number'
+        ? Math.max(8, Math.min(100, Math.round((Math.abs(v.el) / (isSub ? 5000 : 6879)) * 100)))
+        : 0;
+      const elevLabel = typeof v.el === 'number' ? `${v.el} m` : '—';
+      const tecTag = shortTectonicTag(v.ts);
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'item';
@@ -753,8 +1058,14 @@ export class UI {
       btn.innerHTML = `
         <span class="dot" style="background:${cls.color};color:${cls.color}"></span>
         <span class="item-main">
-          <span class="item-name">${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}</span>
-          <span class="item-sub">${esc(tCountry(v.c))} · 最近喷发 ${esc(formatYear(v.y))}</span>
+          <span class="item-row-top">
+            <span class="item-name">${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}</span>
+            <span class="item-elev ${isSub ? 'is-sub' : ''}">${isFav ? '<em class="item-fav">★</em> ' : ''}${esc(elevLabel)}</span>
+          </span>
+          <span class="item-row-bot">
+            <span class="item-sub">${esc(tCountry(v.c))}${tecTag ? ` · <i>${esc(tecTag)}</i>` : ''} · ${esc(formatYear(v.y))}</span>
+            <span class="elev-spark" aria-hidden="true"><b class="${isSub ? 'is-sub' : ''}" style="width:${elevPct}%"></b></span>
+          </span>
         </span>`;
       if (v.id === this.selectedId) btn.classList.add('is-active');
       frag.appendChild(btn);
@@ -766,12 +1077,14 @@ export class UI {
       const more = document.createElement('button');
       more.type = 'button';
       more.className = 'list-more';
-      more.textContent = `加载更多（还有 ${this.filtered.length - this.rendered} 座）`;
+      more.textContent = `展开更多（剩余 ${this.filtered.length - this.rendered} 座）`;
       list.appendChild(more);
     } else if (this.filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'list-empty';
-      empty.textContent = '没有找到匹配的火山';
+      empty.textContent = this.tab === 'favorites'
+        ? '尚未添加星标火山 · 可在任意火山详情页点击“☆ 星标”收藏'
+        : '当前筛选条件下无匹配火山';
       list.appendChild(empty);
     }
   }
@@ -784,6 +1097,45 @@ export class UI {
     }
   }
 
+  /* ---------- 邻近火山雷达计算 ---------- */
+
+  _computeNeighbors(v, maxKm = 650, limit = 5) {
+    const scored = [];
+    for (let i = 0; i < this.list.length; i++) {
+      const item = this.list[i];
+      if (item.id === v.id) continue;
+      const km = haversineKm(v.la, v.lo, item.la, item.lo);
+      if (km <= maxKm) scored.push({ volcano: item, km });
+    }
+    scored.sort((a, b) => a.km - b.km);
+    return scored.slice(0, limit);
+  }
+
+  _syncRadarArcs(v) {
+    if (!v || !this.radarLinksOn) {
+      this.onRadarArcs?.([]);
+      return;
+    }
+    const neighbors = this._computeNeighbors(v, 650, 4);
+    const plate = this.getNearestPlate(v.la, v.lo);
+    const arcs = neighbors.map((n) => ({
+      from: [v.la, v.lo],
+      to: [n.volcano.la, n.volcano.lo],
+      color: '#3ce4ff',
+      lift: Math.min(0.06, 0.012 + (n.km / 6371) * 0.14)
+    }));
+    if (plate && plate.distanceKm > 15 && plate.distanceKm < 1400) {
+      arcs.push({
+        from: [v.la, v.lo],
+        to: [plate.lat, plate.lon],
+        color: plate.subduction ? '#ff5a28' : '#f5b971',
+        dashed: true,
+        lift: 0.018
+      });
+    }
+    this.onRadarArcs?.(arcs);
+  }
+
   /* ---------- 详情面板 ---------- */
 
   select(v, { scroll = true } = {}) {
@@ -794,7 +1146,8 @@ export class UI {
       const result = markBadges(this.passport, this.list);
       this.passport = result.passport;
       savePassport(this.passport);
-      if (result.fresh.length) this.showToast(`解锁徽章：${result.fresh.map((b) => b.name).join('、')}`);
+      this._syncPassportBadge();
+      if (result.fresh.length) this.showToast(`点亮探索徽章 · <b>${result.fresh.map((b) => esc(b.name)).join('、')}</b>`);
     }
     this._highlightSelected(scroll);
     this.el.sidebar.classList.remove('is-open');
@@ -805,8 +1158,13 @@ export class UI {
       this.el.detail.classList.remove('is-open');
       this.el.detail.setAttribute('aria-hidden', 'true');
       this.el.label.hidden = true;
+      this.onRadarArcs?.([]);
       return;
     }
+
+    const story = getVolcanoStory(v.id);
+    const knownVei = story?.events?.find((ev) => ev.vei)?.vei;
+    if (knownVei && VEI_SPECS[knownVei]) this.simVei = knownVei;
 
     const token = ++this.renderToken;
     this.detailOpen = true;
@@ -818,6 +1176,7 @@ export class UI {
     this.el.detail.setAttribute('aria-hidden', 'false');
     this.el.detail.querySelector('.detail-body').scrollTop = 0;
     this.el.label.innerHTML = `${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}`;
+    this._syncRadarArcs(v);
     this.onLayoutChange?.();
 
     this.loadDetails()
@@ -834,51 +1193,78 @@ export class UI {
 
   _detailHtml(v) {
     const cls = activityClass(v.y);
+    const isFav = this.favorites.has(v.id);
+    const hasArchive = ARCHIVE_IDS.has(v.id);
+    const score = activityScore(v);
+    const circumference = 2 * Math.PI * 17;
+    const dashOffset = circumference * (1 - score / 100);
+    const plate = this.getNearestPlate(v.la, v.lo);
     const osm = `https://www.openstreetmap.org/?mlat=${v.la}&mlon=${v.lo}#map=11/${v.la}/${v.lo}`;
     const gmaps = `https://www.google.com/maps/search/?api=1&query=${v.la},${v.lo}`;
     const amap = amapUrl(v.la, v.lo, v.zh || v.n);
     const gvp = `https://volcano.si.edu/volcano.cfm?vn=${v.id}`;
     const facts = [
-      ['海拔', formatElevation(v.el)],
-      ['最近喷发', formatYear(v.y)],
-      ['火山类型', tType(v.t)],
-      ['经纬度', formatCoords(v.la, v.lo)],
-      ['构造背景', translateTectonic(v.ts), true],
-      ['主要岩石', tRock(v.rock)],
-      ['地貌类型', tLandform(v.lf)],
-      ['活动证据', tEvidence(v.ev)],
-      ['所属火山区', `${tRegion(v.r)}${v.sr ? ` · ${tSubregion(v.sr)}` : ''}`, true]
+      ['峰顶高程', formatElevation(v.el)],
+      ['最近活动', formatActivityYear(v)],
+      ['地貌类型', tType(v.t)],
+      ['地理坐标', formatCoords(v.la, v.lo)],
+      ['构造环境', translateTectonic(v.ts), true],
+      ...(plate
+        ? [[
+            '板块边界测距',
+            `约 ${plate.distanceKm} km · ${plate.subduction ? '俯冲消亡海沟' : '洋中脊/转换边界'}${plate.platePair ? ` (${plate.platePair})` : ''}`,
+            true
+          ]]
+        : []),
+      ['主导岩性', tRock(v.rock)],
+      ['山体形态', tLandform(v.lf)],
+      ['证据等级', tEvidence(v.ev)],
+      ['GVP 档案号', `#${v.id}`],
+      ['所属火山带', `${tRegion(v.r)}${v.sr ? ` · ${tSubregion(v.sr)}` : ''}`, true]
     ];
 
     return `
       <header class="detail-head">
-        <div>
+        <div class="detail-title-group">
           <p class="detail-kicker">${esc(tCountry(v.c))} · ${esc(tRegion(v.r))}</p>
           <h2>${esc(v.zh || v.n)}</h2>
           ${v.zh ? `<p class="detail-en">${esc(v.n)}</p>` : ''}
-          <span class="detail-score" title="探索价值分：综合喷发年代、证据、海拔与类型稀有度">探索价值 ${activityScore(v)}</span>
         </div>
-        <button class="icon-btn" type="button" data-action="close" aria-label="关闭详情">×</button>
+        <div class="detail-head-right">
+          <div class="score-gauge" title="探索价值指数 ${score}/100：综合喷发年代、观测证据、海拔与地貌稀有度">
+            <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+              <circle cx="20" cy="20" r="17" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2.6" />
+              <circle cx="20" cy="20" r="17" fill="none" stroke="var(--gold)" stroke-width="2.6"
+                      stroke-dasharray="${circumference.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}"
+                      stroke-linecap="round" transform="rotate(-90 20 20)" />
+            </svg>
+            <span>${score}</span>
+          </div>
+          <button class="icon-btn" type="button" data-action="close" aria-label="关闭详情">×</button>
+        </div>
       </header>
       <div class="detail-body">
         <div class="detail-tabs" role="tablist" aria-label="详情视图">
-          <button class="detail-tab is-active" type="button" data-detail-tab="overview" role="tab" aria-selected="true">概览</button>
-          <button class="detail-tab" type="button" data-detail-tab="story" role="tab" aria-selected="false">火山故事</button>
+          <button class="detail-tab is-active" type="button" data-detail-tab="overview" role="tab" aria-selected="true">档案概览</button>
+          <button class="detail-tab" type="button" data-detail-tab="geophysics" role="tab" aria-selected="false">深部构造与推演</button>
+          <button class="detail-tab" type="button" data-detail-tab="story" role="tab" aria-selected="false">历史事件</button>
         </div>
         <div class="detail-view" data-detail-view="overview">
           <div data-slot="photo"></div>
-          <div class="actions">
-            <button class="btn btn-primary" type="button" data-action="locate">定位到此处</button>
-            <button class="btn btn-terrain" type="button" data-action="terrain">看 3D 地形</button>
-            <button class="btn btn-ghost" type="button" data-action="archive">深度档案</button>
-            <button class="btn btn-ghost" type="button" data-action="compare">对比</button>
-            <button class="btn btn-ghost" type="button" data-action="copy-link">复制链接</button>
-            <a class="btn btn-ghost" href="${amap}" target="_blank" rel="noopener noreferrer">高德地图</a>
-            <a class="btn btn-ghost" href="${osm}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
-            <a class="btn btn-ghost" href="${gmaps}" target="_blank" rel="noopener noreferrer">Google 地图</a>
-            <a class="btn btn-ghost" href="${gvp}" target="_blank" rel="noopener noreferrer">GVP 页面</a>
+          <div class="actions-primary">
+            <button class="btn btn-primary" type="button" data-action="locate">轨道飞抵</button>
+            <button class="btn btn-terrain" type="button" data-action="terrain">3D 真实地形</button>
+            <button class="btn ${hasArchive ? 'btn-gold' : 'btn-ghost'}" type="button" data-action="archive">${hasArchive ? '✦ 深度档案' : '深度档案'}</button>
           </div>
-          ${this._chinaLinksHtml(v)}
+          <div class="actions-secondary">
+            <button class="mini-action ${isFav ? 'is-fav' : ''}" type="button" data-action="favorite">${isFav ? '★ 已星标' : '☆ 星标'}</button>
+            <button class="mini-action" type="button" data-action="compare">双山对比</button>
+            <button class="mini-action" type="button" data-action="copy-link">分享深链</button>
+            <a class="mini-action" href="${amap}" target="_blank" rel="noopener noreferrer">高德</a>
+            <a class="mini-action" href="${osm}" target="_blank" rel="noopener noreferrer">OSM</a>
+            <a class="mini-action" href="${gmaps}" target="_blank" rel="noopener noreferrer">Google</a>
+            <a class="mini-action" href="${gvp}" target="_blank" rel="noopener noreferrer">GVP ↗</a>
+          </div>
           <dl class="facts">
             ${facts
               .map(([k, val, wide]) => `<div${wide ? ' class="wide"' : ''}><dt>${k}</dt><dd>${esc(val)}</dd></div>`)
@@ -887,68 +1273,19 @@ export class UI {
           <div data-slot="intro"></div>
           <div data-slot="media"></div>
           <div data-slot="similar"></div>
+          ${this._chinaLinksHtml(v)}
           <div data-slot="summary"></div>
           <p class="note">
-            数据来源：史密森尼全球火山计划（GVP）全新世火山数据库。标记颜色表示最近一次喷发的时间：<span style="color:${cls.color}">${cls.label}</span>。
+            数据源：史密森尼全球火山计划（GVP）全新世火山目录。当前活动纪元分级：<span style="color:${cls.color}">${cls.label}</span>。
           </p>
+        </div>
+        <div class="detail-view" data-detail-view="geophysics" hidden>
+          <div data-slot="geophysics"></div>
         </div>
         <div class="detail-view" data-detail-view="story" hidden>
           <div data-slot="story"></div>
         </div>
       </div>`;
-  }
-
-  /** 打开数据洞察弹窗（首次打开时生成图表） */
-  openDataModal(focusId) {
-    const el = this.el;
-    if (focusId) {
-      this.compareIds[0] = focusId;
-      if (this.compareIds[1] === focusId) {
-        this.compareIds[1] = this.list.find((v) => v.id !== focusId)?.id;
-      }
-    }
-    if (!el.dataBody.dataset.ready) {
-      el.dataBody.innerHTML = this._buildDataCharts();
-      el.dataBody.dataset.ready = '1';
-    }
-    this._renderCompare();
-    this.loadDetails()
-      .then((details) => {
-        this.details = details;
-        if (!el.dataModal.hidden) this._renderCompare();
-      })
-      .catch(() => {});
-    el.dataModal.hidden = false;
-    document.getElementById('data-close').focus();
-  }
-
-  /** 知识词典与快捷键：首次打开时生成，之后直接复用 */
-  openGlossary() {
-    const el = this.el;
-    if (!el.glossaryBody.dataset.ready) {
-      el.glossaryBody.innerHTML = `
-        <section class="data-card data-card-wide">
-          <h3>数据术语 <small>读懂地图上的每一个标记</small></h3>
-          <div class="glossary-grid">
-            ${GLOSSARY.map((item) => `
-              <article class="glossary-item">
-                <h4>${esc(item.term)}</h4>
-                <span class="glossary-en">${esc(item.en)}</span>
-                <p>${esc(item.text)}</p>
-              </article>`).join('')}
-          </div>
-        </section>
-        <section class="data-card data-card-wide">
-          <h3>键盘快捷键</h3>
-          <div class="shortcut-list">
-            ${SHORTCUTS.map(([key, label]) => `
-              <div class="shortcut-row"><kbd>${esc(key)}</kbd><span>${esc(label)}</span></div>`).join('')}
-          </div>
-        </section>`;
-      el.glossaryBody.dataset.ready = '1';
-    }
-    el.glossaryModal.hidden = false;
-    document.getElementById('glossary-close').focus();
   }
 
   _renderSimilar(v) {
@@ -958,7 +1295,7 @@ export class UI {
     if (!similar.length) return;
     slot.innerHTML = `
       <section class="block similar-block">
-        <h3>相似火山</h3>
+        <h3>特征相似火山</h3>
         <div class="similar-list">
           ${similar.map((s) => `
             <button class="similar-item" type="button" data-similar="${esc(s.id)}">
@@ -975,55 +1312,142 @@ export class UI {
     });
   }
 
-  /** 每日一谜与冷知识：内容模块在首屏之后按需加载 */
-  async renderDaily() {
-    const host = this.el.dailyContent;
-    if (!host) return;
-    try {
-      const [triviaMod, narrativeMod] = await Promise.all([
-        import('./trivia.js'),
-        import('./narrative.js')
-      ]);
-      const fact = triviaMod.getDailyTrivia();
-      const mystery = narrativeMod.getDailyMystery();
-      host.innerHTML = `
-        <div class="daily-card">
-          <span class="daily-tag">冷知识 · ${esc(fact?.category || '火山')}</span>
-          <p>${esc(fact?.text || '')}</p>
+  _renderGeophysicsPane(v) {
+    const host = this.el.detail.querySelector('[data-slot="geophysics"]');
+    if (!host || !v) return;
+    const plate = this.getNearestPlate(v.la, v.lo);
+    const svgHtml = buildTectonicSvg(v, plate);
+    const spec = VEI_SPECS[this.simVei] || VEI_SPECS[6];
+    const wind = getWindBelt(v.la);
+    const simState = this.getSimulationState();
+    const isThisSimulating = simState.active && simState.volcanoId === v.id;
+    const neighbors = this._computeNeighbors(v, 650, 5);
+
+    host.innerHTML = `
+      ${svgHtml}
+
+      <section class="block sim-lab-card">
+        <div class="sim-lab-head">
+          <div>
+            <span class="sim-badge">3D PLANETARY SIMULATOR</span>
+            <h3>全球兰姆冲击波与风带扩散推演</h3>
+          </div>
+          <span class="sim-tag-caveat">教学物理推演 · 非实时预测</span>
         </div>
-        <button class="daily-card daily-mystery" type="button" data-daily-mystery="${esc(mystery?.volcanoId || '')}">
-          <span class="daily-tag">每日一谜</span>
-          <b>${esc(mystery?.question || '今天的谜题')}</b>
-          <small>翻开档案 →</small>
-        </button>`;
-    } catch (err) {
-      console.warn(err);
-    }
+        <p class="sim-desc">在三维地球上推演该坐标发生不同 VEI 爆发量级时的<strong>兰姆大气压力波球面环绕</strong>、<strong>三级测地线灾害圈</strong>及<strong>平流层气溶胶沿行星风带跨洋输送</strong>。</p>
+
+        <div class="vei-selector" role="group" aria-label="选择推演 VEI 等级">
+          ${[4, 5, 6, 7, 8].map((lvl) => `
+            <button type="button" class="vei-btn ${this.simVei === lvl ? 'is-on' : ''}" data-sim-vei="${lvl}">
+              <b>VEI ${lvl}</b>
+            </button>`).join('')}
+        </div>
+
+        <dl class="sim-metrics">
+          <div class="wide"><dt>爆发量级</dt><dd>${esc(spec.name)}</dd></div>
+          <div><dt>喷出物总体积</dt><dd>${esc(spec.ejecta)}</dd></div>
+          <div><dt>羽流穿透高度</dt><dd>${esc(spec.plumeKm)}</dd></div>
+          <div class="wide"><dt>所在纬度行星风带</dt><dd>${esc(wind.name)}（${esc(wind.desc)}）</dd></div>
+          <div class="wide"><dt>三级测地线影响圈</dt><dd><span class="ring-dot r1"></span>${spec.radiiKm[0]} km 核心高危 · <span class="ring-dot r2"></span>${spec.radiiKm[1]} km 厚灰沉降 · <span class="ring-dot r3"></span>${spec.radiiKm[2]} km 航空灰云</dd></div>
+          <div class="wide"><dt>全球气候响应量级</dt><dd>${esc(spec.cooling)}</dd></div>
+          <div class="wide"><dt>同量级历史参照</dt><dd>${esc(spec.analog)}</dd></div>
+        </dl>
+
+        <div class="sim-actions">
+          ${
+            isThisSimulating
+              ? `<button type="button" class="btn btn-primary" data-action="sim-start">重新激发兰姆冲击波</button>
+                 <button type="button" class="btn btn-ghost" data-action="sim-stop">终止推演</button>`
+              : `<button type="button" class="btn btn-primary" data-action="sim-start">启动 VEI ${this.simVei} 三维球面推演</button>`
+          }
+        </div>
+      </section>
+
+      <section class="block radar-card">
+        <div class="radar-head">
+          <h3>邻近火山群球面雷达 <small>650 km 半径</small></h3>
+          <button type="button" class="radar-arc-toggle ${this.radarLinksOn ? 'is-on' : ''}" data-action="toggle-radar-arcs">
+            ${this.radarLinksOn ? '测地飞线: 开' : '测地飞线: 关'}
+          </button>
+        </div>
+        ${
+          neighbors.length
+            ? `<div class="neighbor-list">
+                ${neighbors.map(({ volcano: nv, km }) => {
+                  const nCls = activityClass(nv.y);
+                  const dir = compassBearingZh(v.la, v.lo, nv.la, nv.lo);
+                  return `
+                    <button type="button" class="neighbor-item" data-neighbor-id="${esc(nv.id)}">
+                      <span class="dot" style="background:${nCls.color};color:${nCls.color}"></span>
+                      <span class="neighbor-main">
+                        <b>${esc(nv.zh || nv.n)}</b>
+                        <small>${esc(tType(nv.t))} · ${esc(formatElevation(nv.el))}</small>
+                      </span>
+                      <span class="neighbor-dist">${Math.round(km)} km · ${dir}</span>
+                    </button>`;
+                }).join('')}
+              </div>`
+            : '<div class="video-placeholder">半径 650 km 内无其他全新世火山（典型孤立大洋热点火山）。</div>'
+        }
+      </section>`;
   }
 
-  /** 深度档案：叙事数据在点击后才加载，首屏不背这部分体积 */
+  /* ---------- 知识词典、深度档案、火山护照、侦探挑战 ---------- */
+
+  openGlossary() {
+    const el = this.el;
+    if (!el.glossaryModal) return;
+    if (!el.glossaryBody.dataset.ready) {
+      el.glossaryBody.innerHTML = `
+        <section class="data-card data-card-wide">
+          <h3>行星火山学术语 <small>读懂地图上的每一项科学指标</small></h3>
+          <div class="glossary-grid">
+            ${GLOSSARY.map((item) => `
+              <article class="glossary-item">
+                <h4>${esc(item.term)}</h4>
+                <span class="glossary-en">${esc(item.en)}</span>
+                <p>${esc(item.text)}</p>
+              </article>`).join('')}
+          </div>
+        </section>
+        <section class="data-card data-card-wide" style="margin-top:14px">
+          <h3>空间操作快捷键</h3>
+          <div class="shortcut-list">
+            ${SHORTCUTS.map(([key, label]) => `
+              <div class="shortcut-row"><kbd>${esc(key)}</kbd><span>${esc(label)}</span></div>`).join('')}
+          </div>
+        </section>`;
+      el.glossaryBody.dataset.ready = '1';
+    }
+    el.glossaryModal.hidden = false;
+    document.getElementById('glossary-close')?.focus();
+  }
+
   async openArchive(volcanoId, { mysteryId } = {}) {
     const el = this.el;
+    if (!el.archiveModal) return;
     el.archiveModal.hidden = false;
-    el.archiveBody.innerHTML = '<div class="video-placeholder">正在翻开档案…</div>';
-    document.getElementById('archive-close').focus();
+    el.archiveBody.innerHTML = '<div class="video-placeholder">正在调阅历史深度档案…</div>';
+    document.getElementById('archive-close')?.focus();
     try {
       const mod = await import('./narrative.js');
       const archive = mod.getArchive(volcanoId);
       const mystery = mysteryId ? mod.MYSTERIES.find((m) => m.id === mysteryId) : null;
       if (!archive && !mystery) {
-        el.archiveBody.innerHTML = '<div class="video-placeholder">这座火山暂无深度档案，换一座试试。</div>';
+        el.archiveBody.innerHTML = '<div class="video-placeholder">这座火山暂未收录多章长文档案；推荐前往维苏威、皮纳图博、坦博拉、喀拉喀托、圣海伦斯、洪阿汤加、富士山、长白山、基拉韦厄、埃特纳、艾雅法拉或尼拉贡戈体验完整人文独白档案。</div>';
         return;
       }
-      document.getElementById('archive-title').textContent = archive?.title || '未解之谜';
+      document.getElementById('archive-title').textContent = archive?.title || mystery?.title || '未解之谜';
       document.getElementById('archive-sub').textContent = archive
         ? `${archive.hook} · 非实时历史资料`
         : '非实时历史资料';
-      const volcano = this.list.find((v) => v.id === (archive?.volcanoId || mystery?.volcanoId));
+      const targetId = archive?.volcanoId || mystery?.volcanoId;
+      const volcano = this.list.find((v) => v.id === targetId);
+      this._archiveTarget = volcano || null;
       el.archiveBody.innerHTML = `
         ${volcano ? `
           <div class="archive-lead">
-            <button class="btn btn-ghost" type="button" data-archive-locate>在地图上查看 ${esc(volcano.zh || volcano.n)}</button>
+            <button class="btn btn-ghost" type="button" data-archive-locate>在三维地球定位 ${esc(volcano.zh || volcano.n)}</button>
             <p>${esc(archive?.lead || '')}</p>
           </div>` : ''}
         ${(archive?.chapters || []).map((c, i) => `
@@ -1035,7 +1459,7 @@ export class UI {
         ${archive?.monologue ? `
           <section class="block"><h3>如果火山会说话</h3><p class="monologue">${esc(archive.monologue)}</p></section>` : ''}
         <section class="block">
-          <h3>未解之谜</h3>
+          <h3>科学未解之谜</h3>
           <p>${esc(mystery?.body || archive?.mystery || '暂无相关谜题。')}</p>
         </section>
         <p class="note">资料来源：${esc(archive?.source || 'GVP 与公开地质资料')}。内容为历史与地质科普，不代表实时活动状态。</p>`;
@@ -1048,22 +1472,16 @@ export class UI {
   _onArchiveAction(e) {
     if (e.target.closest('[data-archive-locate]')) {
       this.el.archiveModal.hidden = true;
-      if (this.currentV) this.onSelect?.(this.currentV);
+      const target = this._archiveTarget || this.currentV;
+      if (target) this.onSelect?.(target);
     }
   }
 
-  showToast(message) {
-    const el = this.el.toast;
-    el.innerHTML = message;
-    el.hidden = false;
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
-  }
-
   openPassport() {
+    if (!this.el.passportModal) return;
     this._renderPassport();
     this.el.passportModal.hidden = false;
-    document.getElementById('passport-close').focus();
+    document.getElementById('passport-close')?.focus();
   }
 
   _renderPassport() {
@@ -1074,32 +1492,32 @@ export class UI {
       <section class="passport-hero">
         <div class="passport-level"><span>${stats.level}</span></div>
         <div>
-          <h3>等级 ${stats.level} · 火山探索者</h3>
-          <p>已探索 ${stats.count} 座火山，跨越 ${stats.regions} 个火山区、${stats.countries} 个国家/地区。每 5 座提升一级，继续发现新的火山吧。</p>
+          <h3>等级 ${stats.level} · 行星火山探索官</h3>
+          <p>已实地勘测 ${stats.count} 座火山，足迹跨越 ${stats.regions} 个火山带、${stats.countries} 个国家与地区。每探索 5 座火山晋升一级。</p>
         </div>
       </section>
       <div class="passport-stats">
-        <div class="passport-stat"><b>${stats.count}</b><span>已探索火山</span></div>
+        <div class="passport-stat"><b>${stats.count}</b><span>已勘测火山</span></div>
         <div class="passport-stat"><b>${stats.countries}</b><span>国家 / 地区</span></div>
-        <div class="passport-stat"><b>${stats.highest ? Math.round(stats.highest) + ' m' : '—'}</b><span>最高海拔</span></div>
-        <div class="passport-stat"><b>${oldest}</b><span>最早喷发年份</span></div>
+        <div class="passport-stat"><b>${stats.highest ? Math.round(stats.highest) + ' m' : '—'}</b><span>登顶最高海拔</span></div>
+        <div class="passport-stat"><b>${oldest}</b><span>最古老喷发纪年</span></div>
       </div>
-      <section class="data-card data-card-wide">
-        <h3>成就徽章 <small>${badges.filter((b) => b.unlocked).length} / ${badges.length} 已解锁</small></h3>
+      <section class="data-card data-card-wide" style="margin-top:14px">
+        <h3>探索成就徽章 <small>${badges.filter((b) => b.unlocked).length} / ${badges.length} 已点亮</small></h3>
         <div class="badge-grid">
           ${badges.map((b) => `
             <article class="badge ${b.unlocked ? '' : 'is-locked'}">
               <div class="badge-head"><span class="badge-icon">${b.unlocked ? '✦' : '◇'}</span><b>${esc(b.name)}</b></div>
               <p>${esc(b.desc)}</p>
-              <div class="badge-track"><i style="width:${Math.round(b.current / b.target * 100)}%"></i></div>
-              <small>${b.current} / ${b.target}${b.unlocked ? ' · 已解锁' : ''}</small>
+              <div class="badge-track"><i style="width:${Math.round((b.current / b.target) * 100)}%"></i></div>
+              <small>${b.current} / ${b.target}${b.unlocked ? ' · 已点亮' : ''}</small>
             </article>`).join('')}
         </div>
       </section>
       <div class="passport-actions">
-        <button class="btn btn-primary" type="button" data-passport-wander>随机发现一座火山</button>
-        <button class="btn btn-ghost" type="button" data-passport-quiz>开始侦探挑战</button>
-        <button class="btn btn-ghost" type="button" data-passport-reset>重置进度</button>
+        <button class="btn btn-primary" type="button" data-passport-wander>✦ 随机奇遇新火山</button>
+        <button class="btn btn-ghost" type="button" data-passport-quiz>火山侦探挑战</button>
+        <button class="btn btn-ghost" type="button" data-passport-reset>重置足迹</button>
       </div>`;
   }
 
@@ -1115,19 +1533,21 @@ export class UI {
       return;
     }
     if (e.target.closest('[data-passport-reset]')) {
-      if (!window.confirm('确定清空探索记录与徽章吗？')) return;
+      if (!window.confirm('确定清空探索足迹与成就徽章吗？')) return;
       this.passport = emptyPassport();
       savePassport(this.passport);
+      this._syncPassportBadge();
       this._renderPassport();
-      this.showToast('火山护照已重置');
+      this.showToast('火山探索护照已重置');
     }
   }
 
   openQuiz() {
+    if (!this.el.quizModal) return;
     this.quiz = { questions: buildQuiz(this.list, { count: 5 }), index: 0, correct: 0, answered: false };
     this.el.quizModal.hidden = false;
     this._renderQuiz();
-    document.getElementById('quiz-close').focus();
+    document.getElementById('quiz-close')?.focus();
   }
 
   _renderQuiz() {
@@ -1139,11 +1559,11 @@ export class UI {
       host.innerHTML = `
         <div class="quiz-score">
           <b>${q.correct} / ${q.questions.length}</b>
-          <p>${passed ? '出色的侦探！已解锁“火山侦探”徽章。' : '再来一次，答对 4 题就能解锁徽章。'}</p>
-          <p>历史最佳：${this.passport.quizBest || 0} 题</p>
+          <p>${passed ? '卓越的地质直觉！已点亮“火山侦探”徽章。' : '再接再厉，单轮答对 4 题即可点亮侦探徽章。'}</p>
+          <p>历史最高纪录：${this.passport.quizBest || 0} 题</p>
         </div>
-        <div class="quiz-feedback-actions">
-          <button class="btn btn-primary" type="button" data-quiz-restart>再玩一次</button>
+        <div class="quiz-feedback-actions" style="justify-content:center">
+          <button class="btn btn-primary" type="button" data-quiz-restart>再挑战一轮</button>
           <button class="btn btn-ghost" type="button" data-quiz-passport>查看护照</button>
         </div>`;
       return;
@@ -1151,8 +1571,8 @@ export class UI {
     const current = q.questions[q.index];
     host.innerHTML = `
       <div class="quiz-progress">
-        <i><b style="width:${Math.round(q.index / q.questions.length * 100)}%"></b></i>
-        <span>第 ${q.index + 1} / ${q.questions.length} 题 · 答对 ${q.correct}</span>
+        <i><b style="width:${Math.round((q.index / q.questions.length) * 100)}%"></b></i>
+        <span>第 ${q.index + 1} / ${q.questions.length} 题 · 命中 ${q.correct}</span>
       </div>
       <div class="quiz-clues">
         ${current.clues.map(([k, v]) => `<div class="quiz-clue"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
@@ -1179,11 +1599,11 @@ export class UI {
     const feedback = this.el.quizBody.querySelector('#quiz-feedback');
     feedback.hidden = false;
     feedback.innerHTML = `
-      ${correct ? '答对了！' : '差一点！'}这是 <b>${esc(target?.zh || target?.n || '未知火山')}</b>。
-      ${target ? `位于${esc(tCountry(target.c))}，${esc(tType(target.t))}，海拔 ${esc(formatElevation(target.el))}。` : ''}
+      ${correct ? '精准命中！' : '遗憾偏离！'}目标为 <b>${esc(target?.zh || target?.n || '未知火山')}</b>。
+      ${target ? `位于${esc(tCountry(target.c))}，属${esc(tType(target.t))}，高程 ${esc(formatElevation(target.el))}。` : ''}
       <div class="quiz-feedback-actions">
-        <button class="btn btn-ghost" type="button" data-quiz-locate>在地图上查看</button>
-        <button class="btn btn-primary" type="button" data-quiz-next>${q.index >= q.questions.length - 1 ? '查看成绩' : '下一题'}</button>
+        <button class="btn btn-ghost" type="button" data-quiz-locate>飞往该火山</button>
+        <button class="btn btn-primary" type="button" data-quiz-next>${q.index >= q.questions.length - 1 ? '结算成绩' : '下一题'}</button>
       </div>`;
   }
 
@@ -1217,17 +1637,49 @@ export class UI {
       const result = markBadges(this.passport, this.list);
       this.passport = result.passport;
       savePassport(this.passport);
-      if (result.fresh.length) this.showToast(`解锁徽章：${result.fresh.map((b) => b.name).join('、')}`);
+      this._syncPassportBadge();
+      if (result.fresh.length) this.showToast(`点亮探索徽章 · <b>${result.fresh.map((b) => esc(b.name)).join('、')}</b>`);
     }
     this._renderQuiz();
   }
 
-  /** 生成统计图表 HTML：年代分布 / 类型占比 / 地区分布 */
+  /* ---------- 科学实验室与数据洞察弹窗（含比例尺天际线） ---------- */
+
+  openDataModal(focusId) {
+    const el = this.el;
+    if (focusId) {
+      this.compareIds[0] = focusId;
+      if (this.compareIds[1] === focusId) {
+        this.compareIds[1] = this.list.find((v) => v.id !== focusId)?.id;
+      }
+    }
+    if (!el.dataBody.dataset.ready) {
+      el.dataBody.innerHTML = this._buildDataCharts();
+      el.dataBody.dataset.ready = '1';
+    } else if (focusId) {
+      const selA = el.dataBody.querySelector('[data-compare="a"]');
+      const selB = el.dataBody.querySelector('[data-compare="b"]');
+      if (selA) selA.value = this.compareIds[0];
+      if (selB) selB.value = this.compareIds[1];
+    }
+    // 每次打开动态更新真实比例尺天际线（将当前选中的火山动态插入天际线对比）
+    const skylineSlot = el.dataBody.querySelector('[data-slot="skyline"]');
+    if (skylineSlot) skylineSlot.innerHTML = buildScaleSkylineSvg(this.currentV);
+
+    this._renderCompare();
+    this.loadDetails()
+      .then((details) => {
+        this.details = details;
+        if (!el.dataModal.hidden) this._renderCompare();
+      })
+      .catch(() => {});
+    el.dataModal.hidden = false;
+    document.getElementById('data-close').focus();
+  }
+
   _buildDataCharts() {
     const list = this.list;
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-    // 1) 年代分布（近现代 1800+）
     const decades = {};
     list.forEach((v) => {
       if (typeof v.y !== 'number' || v.y < 1800) return;
@@ -1237,7 +1689,44 @@ export class UI {
     const decEntries = Object.entries(decades).map(([y, n]) => [Number(y), n]).sort((a, b) => a[0] - b[0]);
     const decMax = Math.max(1, ...decEntries.map((e) => e[1]));
 
-    // 2) 类型占比（合并归一）
+    const W = 760, H = 230, padL = 52, padR = 18, padT = 16, padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const minEl = -5500, maxEl = 7000;
+    const xOfLat = (lat) => padL + ((lat + 85) / 170) * plotW;
+    const yOfEl = (el) => padT + (1 - (Math.max(minEl, Math.min(maxEl, el)) - minEl) / (maxEl - minEl)) * plotH;
+    const seaY = yOfEl(0);
+    const eqX = xOfLat(0);
+
+    const scatterDots = list
+      .filter((v) => typeof v.el === 'number' && typeof v.la === 'number')
+      .map((v) => {
+        const cls = activityClass(v.y);
+        const cx = xOfLat(v.la).toFixed(1);
+        const cy = yOfEl(v.el).toFixed(1);
+        const r = v.ft ? 3.4 : 2.1;
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${cls.color}" fill-opacity="${v.ft ? '0.92' : '0.58'}" class="scatter-pt" data-jump-volcano="${esc(v.id)}"><title>${esc(v.zh || v.n)}（纬度 ${v.la.toFixed(1)}°，海拔 ${v.el} m）· 点击飞越</title></circle>`;
+      })
+      .join('');
+
+    const tecRows = [
+      { key: 'Subduction', label: '俯冲消亡带' },
+      { key: 'Rift', label: '裂谷扩张带' },
+      { key: 'Intraplate', label: '板内热点' }
+    ];
+    const rockCols = [
+      { label: '安山/玄武安山岩', test: /Andesite/i },
+      { label: '玄武/苦橄玄武岩', test: /^Basalt/i },
+      { label: '英安/流纹岩(高硅)', test: /Dacite|Rhyolite/i },
+      { label: '粗面/响岩/碱性岩', test: /Trachy|Phonolite|Foidite/i }
+    ];
+    const matrixCounts = tecRows.map((row) =>
+      rockCols.map((col) =>
+        list.filter((v) => (v.ts || '').includes(row.key) && col.test.test(v.rock || '')).length
+      )
+    );
+    const matrixMax = Math.max(1, ...matrixCounts.flat());
+
     const typeRaw = {};
     list.forEach((v) => {
       let t = v.t || '未知';
@@ -1245,7 +1734,7 @@ export class UI {
       else if (/^Shield/.test(t)) t = '盾状火山';
       else if (/^Caldera/.test(t)) t = '破火山口';
       else if (/^Complex|^Compound/.test(t)) t = '复合火山';
-      else if (/volcanic field/i.test(t)) t = '火山区';
+      else if (/volcanic field/i.test(t)) t = '火山场';
       else if (/Lava dome/.test(t)) t = '熔岩穹丘';
       else if (/Cone|cone/.test(t)) t = '火山锥';
       else if (/Fissure|Crater|Maar/.test(t)) t = '裂隙/火口';
@@ -1255,9 +1744,8 @@ export class UI {
     });
     const typeEntries = Object.entries(typeRaw).sort((a, b) => b[1] - a[1]);
     const typeTotal = list.length;
-    const palette = ['#ff6a3d', '#ffb37a', '#ff8f5e', '#5b8fff', '#8fc0ff', '#c9a24b', '#7f8a9c', '#9aa8bd'];
+    const palette = ['#ff5a28', '#f5b971', '#ff8f5e', '#3ce4ff', '#5b8fff', '#c9a24b', '#7f8a9c', '#9aa8bd'];
 
-    // 环形图
     let acc = 0;
     const R = 54, C = 2 * Math.PI * R;
     const donutSegments = typeEntries.map(([, n], i) => {
@@ -1268,24 +1756,18 @@ export class UI {
       return `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${palette[i % palette.length]}" stroke-width="16" stroke-dasharray="${dash}" stroke-dashoffset="${offset}" transform="rotate(-90 70 70)"><title>${n} 座</title></circle>`;
     }).join('');
 
-    // 3) 地区分布 Top 6
     const regionRaw = {};
     list.forEach((v) => { if (v.r) regionRaw[v.r] = (regionRaw[v.r] || 0) + 1; });
     const regionEntries = Object.entries(regionRaw).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    const regionShort = (s) => {
-      const zh = tRegion(s);
-      return zh.replace(/火山地区?$/i, '').replace(/火山群$/, '');
-    };
+    const regionShort = (s) => tRegion(s).replace(/火山地区?$/i, '').replace(/火山群$/, '');
     const regionMax = Math.max(1, ...regionEntries.map((e) => e[1]));
 
-    // 4) 活动强度分布：沿用现有最近喷发年份分级，不臆造 VEI
     const activityEntries = ACTIVITY_CLASSES.map((c) => ({
       ...c,
       n: list.filter((v) => activityClass(v.y).key === c.key).length
     }));
     const activityMax = Math.max(1, ...activityEntries.map((e) => e.n));
 
-    // 5) 著名喷发事件：只对公开史实明确的事件展示 VEI
     const eventEntries = TIMELINE_EVENTS.map((event) => {
       const story = getVolcanoStory(event.volcanoId);
       const matched = story?.events?.find((item) => item.year === event.year);
@@ -1303,10 +1785,83 @@ export class UI {
       .map((v) => `<option value="${esc(v.id)}"${v.id === selected ? ' selected' : ''}>${esc(v.zh || v.n)}</option>`)
       .join('');
 
+    const submarineCount = list.filter((v) => typeof v.el === 'number' && v.el < 0).length;
+    const highest = list.reduce((best, v) => (typeof v.el === 'number' && v.el > (best?.el ?? -Infinity) ? v : best), null);
+
     return `
+      <div class="kpi-strip">
+        <div class="kpi-box"><span>全新世火山总数</span><b>${list.length}</b><small>Smithsonian GVP 目录</small></div>
+        <div class="kpi-box"><span>21 世纪以来活跃</span><b>${list.filter((v) => v.y >= 2000).length}</b><small>占全球 ${((list.filter((v) => v.y >= 2000).length / list.length) * 100).toFixed(1)}%</small></div>
+        <div class="kpi-box"><span>深海/水下火山</span><b>${submarineCount}</b><small>洋中脊与岛弧海山</small></div>
+        <div class="kpi-box"><span>行星最高火山锥</span><b>${highest ? `${highest.el} m` : '—'}</b><small>${esc(highest ? (highest.zh || highest.n) : '')}</small></div>
+      </div>
+
       <div class="data-grid">
         <section class="data-card data-card-wide">
-          <h3>近现代喷发活动 <small>1800 年至今，按十年统计</small></h3>
+          <h3>行星火山 × 人类地标 真实比例尺天际线 <small>虚线轮廓表示水下海底火山基座 · 点击任意山体剪影可直接飞越</small></h3>
+          <div data-slot="skyline"></div>
+        </section>
+
+        <section class="data-card data-card-wide">
+          <h3>全球 1,209 座火山「纬度 × 高程」分布图谱 <small>点击任意光点直接飞越 · 蓝线为海平面 (0 m)</small></h3>
+          <svg viewBox="0 0 ${W} ${H}" class="scatter-svg" aria-label="全球火山纬度与海拔分布散点图">
+            <rect x="${padL}" y="${seaY}" width="${plotW}" height="${H - padB - seaY}" fill="rgba(42, 130, 210, 0.08)" />
+            <line x1="${padL}" y1="${seaY}" x2="${W - padR}" y2="${seaY}" stroke="#3ce4ff" stroke-width="1" stroke-dasharray="4,3" />
+            <line x1="${eqX}" y1="${padT}" x2="${eqX}" y2="${H - padB}" stroke="rgba(255,255,255,0.14)" stroke-width="1" stroke-dasharray="3,3" />
+            ${[6000, 3000, 0, -3000].map((el) => {
+              const y = yOfEl(el);
+              return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" />
+                      <text x="${padL - 6}" y="${y + 3}" fill="#8ea0b8" font-size="9.5" text-anchor="end">${el}m</text>`;
+            }).join('')}
+            ${[-60, -30, 0, 30, 60].map((lat) => {
+              const x = xOfLat(lat);
+              const lbl = lat === 0 ? '赤道 0°' : lat > 0 ? `${lat}°N` : `${Math.abs(lat)}°S`;
+              return `<text x="${x}" y="${H - 8}" fill="#8ea0b8" font-size="9.5" text-anchor="middle">${lbl}</text>`;
+            }).join('')}
+            ${scatterDots}
+          </svg>
+        </section>
+
+        <section class="data-card data-card-wide">
+          <h3>板块构造环境 × 主导岩石地球化学矩阵 <small>定量揭示俯冲带富集高黏度安山/英安质爆炸火山、裂谷与热点富集玄武质溢流火山</small></h3>
+          <div class="matrix-wrap">
+            <table class="geo-matrix">
+              <thead>
+                <tr>
+                  <th>构造背景 \\ 岩浆岩性</th>
+                  ${rockCols.map((c) => `<th>${esc(c.label)}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody>
+                ${tecRows.map((row, rIdx) => `
+                  <tr>
+                    <th>${esc(row.label)}</th>
+                    ${matrixCounts[rIdx].map((val) => {
+                      const ratio = val / matrixMax;
+                      const bg = `rgba(255, 90, 40, ${(0.05 + ratio * 0.52).toFixed(2)})`;
+                      return `<td style="background:${bg}"><b>${val}</b><span>座</span></td>`;
+                    }).join('')}
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="data-card data-card-wide">
+          <div class="compare-head-row">
+            <h3>跨洋双火山遥测与大圆飞线对比 <small>在三维地球上连接任意两座火山并测量球面弧距</small></h3>
+            <button type="button" class="btn btn-primary" data-action="compare-globe-arc">在 3D 地球绘制跨洋飞线</button>
+          </div>
+          <div class="compare-controls">
+            <label>火山 A <select data-compare="a">${compareOptions(this.compareIds[0])}</select></label>
+            <span class="compare-vs">VS</span>
+            <label>火山 B <select data-compare="b">${compareOptions(this.compareIds[1])}</select></label>
+          </div>
+          <div data-slot="compare-result"></div>
+        </section>
+
+        <section class="data-card data-card-wide">
+          <h3>近现代喷发活动节律 <small>1800 年至今，按十年统计（含现代观测能力提升效应）</small></h3>
           <div class="bar-chart">
             ${decEntries.map(([y, n]) => `
               <div class="bar-item" title="${y}s：${n} 座">
@@ -1315,8 +1870,9 @@ export class UI {
               </div>`).join('')}
           </div>
         </section>
+
         <section class="data-card">
-          <h3>火山类型占比</h3>
+          <h3>全球火山地貌谱系</h3>
           <div class="donut-wrap">
             <svg viewBox="0 0 140 140" class="donut" aria-label="火山类型占比环形图">
               ${donutSegments}
@@ -1328,8 +1884,9 @@ export class UI {
             </ul>
           </div>
         </section>
+
         <section class="data-card">
-          <h3>主要火山分布区</h3>
+          <h3>核心火山带与活动纪元</h3>
           <div class="region-chart">
             ${regionEntries.map(([r, n]) => `
               <div class="region-row">
@@ -1338,9 +1895,7 @@ export class UI {
                 <b>${n}</b>
               </div>`).join('')}
           </div>
-        </section>
-        <section class="data-card">
-          <h3>活动强度分布 <small>按最近一次喷发年份</small></h3>
+          <h3 style="margin-top:18px">最近喷发纪元分布</h3>
           <div class="region-chart">
             ${activityEntries.map((c) => `
               <div class="region-row">
@@ -1350,8 +1905,9 @@ export class UI {
               </div>`).join('')}
           </div>
         </section>
+
         <section class="data-card data-card-wide">
-          <h3>著名喷发事件 <small>仅标注公开史实明确的事件</small></h3>
+          <h3>文明纪事里程碑喷发 <small>仅标注公开史实明确给出 VEI 等级的历史事件</small></h3>
           <div class="event-scale-list">
             ${eventEntries.map((e) => `
               <div class="event-scale-row">
@@ -1363,26 +1919,17 @@ export class UI {
                 ${e.vei ? `<em>${esc(tVei(e.vei))}</em>` : '<em class="is-muted">未分级</em>'}
               </div>`).join('')}
           </div>
-          <p class="note">未列出 VEI 的事件表示现有资料未给出明确等级，不代表规模较小。</p>
         </section>
-        <section class="data-card data-card-wide">
-          <h3>火山对比 <small>复用现有详情数据，无额外请求</small></h3>
-          <div class="compare-controls">
-            <label>火山 A <select data-compare="a">${compareOptions(this.compareIds[0])}</select></label>
-            <span class="compare-vs">VS</span>
-            <label>火山 B <select data-compare="b">${compareOptions(this.compareIds[1])}</select></label>
-          </div>
-          <div data-slot="compare-result"></div>
-        </section>
+
         <section class="data-card data-card-wide data-source-card">
-          <h3>口径与来源 <small>${esc(DATA_TERMS.notRealtime)}</small></h3>
+          <h3>数据口径与科学严谨性声明 <small>${esc(DATA_TERMS.notRealtime)}</small></h3>
           <p>${esc(this.meta?.source?.note || '数据来源：史密森尼全球火山计划（GVP）公开数据。')}</p>
           <div class="source-grid">
-            <div><h4>时间窗口</h4><ul>${TIME_WINDOWS.map((w) => `<li><b>${esc(w.label)}</b> · ${esc(w.hint)}</li>`).join('')}</ul></div>
-            <div><h4>字段口径</h4><ul>${(this.meta?.definitions || []).map(([k, v]) => `<li><b>${esc(k)}</b> · ${esc(v)}</li>`).join('')}</ul></div>
+            <div><h4>时间观察窗口</h4><ul>${TIME_WINDOWS.map((w) => `<li><b>${esc(w.label)}</b> · ${esc(w.hint)}</li>`).join('')}</ul></div>
+            <div><h4>核心指标定义</h4><ul>${(this.meta?.definitions || []).map(([k, v]) => `<li><b>${esc(k)}</b> · ${esc(v)}</li>`).join('')}</ul></div>
           </div>
           <p class="note">${esc(DATA_TERMS.caveat)}：${(this.meta?.caveats || []).map((c) => esc(c)).join(' ')}</p>
-          <a class="source-link" href="${esc(this.meta?.source?.url || 'https://volcano.si.edu/')}" target="_blank" rel="noopener noreferrer">前往 GVP 官方数据 ↗</a>
+          <a class="source-link" href="${esc(this.meta?.source?.url || 'https://volcano.si.edu/')}" target="_blank" rel="noopener noreferrer">查阅 Smithsonian GVP 官方数据库 ↗</a>
         </section>
       </div>`;
   }
@@ -1395,16 +1942,20 @@ export class UI {
       host.innerHTML = '<div class="video-placeholder">暂无可对比的火山。</div>';
       return;
     }
+    const distKm = Math.round(haversineKm(pair[0].la, pair[0].lo, pair[1].la, pair[1].lo));
+    const elevDiff = (typeof pair[0].el === 'number' && typeof pair[1].el === 'number')
+      ? `${Math.abs(pair[0].el - pair[1].el)} 米`
+      : '—';
     const card = (v) => {
       const d = this.details?.[v.id];
-      const cls = activityClass(v.y);
       const rows = [
         ['国家 / 地区', `${tCountry(v.c)} · ${tRegion(v.r)}`],
         ['火山类型', tType(v.t)],
-        ['海拔', formatElevation(v.el)],
-        ['最近喷发', formatYear(v.y)],
-        ['活动强度', cls.label],
-        ['构造背景', translateTectonic(v.ts) || '暂无数据'],
+        ['峰顶高程', formatElevation(v.el)],
+        ['最近活动', formatActivityYear(v)],
+        ['探索价值指数', `${activityScore(v)} / 100`],
+        ['主导岩性', tRock(v.rock)],
+        ['构造环境', translateTectonic(v.ts) || '暂无数据'],
         ['活动证据', tEvidence(v.ev)]
       ];
       return `
@@ -1421,13 +1972,14 @@ export class UI {
           </dl>
         </article>`;
     };
-    const distance = Math.round(haversineKm(pair[0].la, pair[0].lo, pair[1].la, pair[1].lo));
     host.innerHTML = `
-      <div class="compare-distance">两座火山直线距离约 <b>${distance.toLocaleString('zh-CN')}</b> 公里 <small>球面大圆距离，仅供尺度参考</small></div>
+      <div class="compare-summary-bar">
+        <span>球面大圆弧距 <b>${distKm.toLocaleString('zh-CN')} km</b></span>
+        <span>相对高程差 <b>${elevDiff}</b></span>
+      </div>
       <div class="compare-grid">${pair.map(card).join('')}</div>`;
   }
 
-  /** 复制当前火山深链到剪贴板，带降级方案与按钮反馈 */
   async _copyShareLink(btn) {
     const url = location.href;
     let ok = false;
@@ -1459,17 +2011,16 @@ export class UI {
     }, 1600);
   }
 
-  /** 生成国内平台搜索、卫星图与精选直链区块 */
   _chinaLinksHtml(v) {
     const groups = [
-      { title: '图片 / 视频 / 百科', links: platformLinks(v) },
-      { title: '卫星影像', links: satelliteLinks(v) },
-      { title: '精选资料', links: curatedLinks(v) }
+      { title: '百科与影像检索', links: platformLinks(v) },
+      { title: '国内卫星底图', links: satelliteLinks(v) },
+      { title: '权威词条直链', links: curatedLinks(v) }
     ].filter((g) => g.links.length);
 
     return `
       <section class="block china-links">
-        <h3>在国内查看更多</h3>
+        <h3>外部资料与卫星图</h3>
         ${groups.map((g) => `
           <div class="link-group">
             <p class="link-group-title">${esc(g.title)}</p>
@@ -1488,16 +2039,14 @@ export class UI {
     if (d?.p) {
       const credit = (d.pcr || '').replace(/^Photo by\s+/i, '').trim();
       photoSlot.innerHTML = `
-        <section class="block">
-          <h3>实拍照片</h3>
-          <figure class="photo">
-            <img src="${esc(d.p)}" alt="${esc(v.zh || v.n)}" loading="lazy" referrerpolicy="no-referrer" />
-            ${credit ? `<figcaption><span>摄影：${esc(credit)}</span></figcaption>` : ''}
-          </figure>
-          <p class="note">照片来源：史密森尼全球火山计划（GVP）。</p>
-        </section>`;
+        <figure class="photo hero-photo">
+          <img src="${esc(d.p)}" alt="${esc(v.zh || v.n)}" loading="lazy" referrerpolicy="no-referrer" />
+          <figcaption>
+            <span>GVP 实地影像${credit ? ` · 摄影 ${esc(credit)}` : ''}</span>
+          </figcaption>
+        </figure>`;
     } else {
-      photoSlot.innerHTML = '<div class="video-placeholder">暂无本火山的实拍照片。</div>';
+      photoSlot.innerHTML = '';
     }
 
     const intro = d?.d || d?.o;
@@ -1505,11 +2054,13 @@ export class UI {
       const tags = (d?.tg || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
       body.querySelector('[data-slot="intro"]').innerHTML = `
         <section class="block">
-          <h3>简介</h3>
-          <p>${esc(intro)}</p>
+          <h3>地质志略</h3>
+          <p class="editorial-prose">${esc(intro)}</p>
           ${tags ? `<div class="tags">${tags}</div>` : ''}
         </section>`;
     }
+
+    this._renderGeophysicsPane(v);
 
     const storySlot = body.querySelector('[data-slot="story"]');
     if (storySlot) storySlot.innerHTML = this._storyHtml(v, d);
@@ -1517,10 +2068,10 @@ export class UI {
     if (d?.s || d?.hs) {
       body.querySelector('[data-slot="summary"]').innerHTML = `
         <section class="block">
-          <h3>地质摘要</h3>
+          <h3>GVP 英文原始地质摘要</h3>
           <details class="summary-toggle">
-            <summary>查看英文原文（来自史密森尼全球火山计划 GVP）</summary>
-            <p class="summary" data-role="summary-text">${d?.s ? esc(d.s) : '展开后加载…'}</p>
+            <summary>展开 Smithsonian GVP 英文档案原文</summary>
+            <p class="summary" data-role="summary-text">${d?.s ? esc(d.s) : '展开后按需加载…'}</p>
           </details>
         </section>`;
       const toggle = body.querySelector('.summary-toggle');
@@ -1532,7 +2083,6 @@ export class UI {
     this._refreshMedia();
   }
 
-  /** 火山故事：以现有中文简介、标签与精选史实生成事件卡片 */
   _storyHtml(v, d) {
     const story = getVolcanoStory(v.id);
     const intro = d?.d || d?.o || story?.narrative || '';
@@ -1546,26 +2096,26 @@ export class UI {
               <h4>${esc(event.label)}</h4>
               ${event.vei ? `<span class="story-vei">VEI ${esc(event.vei)}</span>` : ''}
               <p>${esc(event.summary)}</p>
-              <small>来源：${esc(event.source || 'GVP 与公开资料')}</small>
+              <small>出处：${esc(event.source || 'GVP 与公开资料')}</small>
             </div>
           </article>`).join('')
-      : '<div class="video-placeholder">暂无可考据的结构化事件；可先看简介与 GVP 地质摘要。</div>';
+      : '<div class="video-placeholder">暂无结构化编年事件；可点击“深度档案”阅读长文叙事，或切换至“深部构造与推演”启动三维物理模拟。</div>';
 
     return `
       <section class="block story-intro">
-        <h3>${story ? '火山故事' : '资料速览'}</h3>
-        <p>${esc(intro || '暂无可展示的火山故事。')}</p>
+        <h3>${story ? '历史喷发纪事' : '地质档案速览'}</h3>
+        <p class="editorial-prose">${esc(intro || '暂无可展示的火山纪事。')}</p>
         ${tags.length ? `<div class="tags">${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
         ${
           d?.eruptionCount != null
-            ? `<p class="note">GVP 英文摘要中明确写到“${esc(d.eruptionCountPhrase)}”，因此展示为 ${esc(d.eruptionCount)} 次；未做推断。</p>`
+            ? `<p class="note">据 GVP 英文摘要原文“${esc(d.eruptionCountPhrase)}”，可考喷发记录为 ${esc(d.eruptionCount)} 次。</p>`
             : ''
         }
       </section>
       <section class="block">
-        <h3>关键喷发事件</h3>
+        <h3>关键编年节点</h3>
         <div class="story-events">${cards}</div>
-        <p class="note">事件仅采用 GVP 现有资料与公开史实；未核实的 VEI、伤亡与喷发次数不会在此展示。</p>
+        <p class="note">注：编年节点严格依据 GVP 目录与公认史实，不对未核实的 VEI 或伤亡做推测。</p>
       </section>`;
   }
 
@@ -1575,7 +2125,7 @@ export class UI {
       return;
     }
     if (!this.summaries) {
-      target.textContent = '正在加载英文摘要…';
+      target.textContent = '正在调取英文档案…';
       const token = this.renderToken;
       try {
         this.summaries = await this.loadSummaries();
@@ -1595,7 +2145,7 @@ export class UI {
     const { el } = this;
     if (!chapter || !el.tourCard) return this.hideTour();
     el.tourCard.hidden = false;
-    el.tourKicker.textContent = `CHAPTER ${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+    el.tourKicker.textContent = `CHRONICLE ${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
     el.tourYear.textContent = chapter.yearLabel || formatYear(chapter.year);
     el.tourTitle.textContent = chapter.title;
     el.tourSubtitle.textContent = chapter.subtitle || '';
@@ -1612,7 +2162,7 @@ export class UI {
         aria-label="跳到第 ${i + 1} 章"
       ></button>`).join('');
     el.tourPrev.disabled = index === 0;
-    el.tourNext.textContent = index === total - 1 ? '完成导览' : '下一章';
+    el.tourNext.textContent = index === total - 1 ? '结束纪事' : '下一章';
     el.tourNext.dataset.final = index === total - 1 ? '1' : '0';
   }
 
@@ -1623,7 +2173,6 @@ export class UI {
 
   /* ---------- 影像 ---------- */
 
-  /** 只返回属于本火山自身的实拍视频，不使用其他火山的影像 */
   clipsFor(v) {
     if (!v) return [];
     return this.clips.filter((c) => Array.isArray(c.volcanoIds) && c.volcanoIds.includes(v.id));
@@ -1640,12 +2189,10 @@ export class UI {
     if (!clips.length) return '';
     return `
       <section class="block">
-        <h3>本火山实拍视频</h3>
+        <h3>本火山实拍喷发影像</h3>
         ${clips.map((clip) => this._videoHtml(clip)).join('')}
       </section>`;
   }
-
-  /* ---------- 视频 ---------- */
 
   async _loadVideos() {
     try {
@@ -1748,7 +2295,10 @@ export class UI {
     const t = this.el.tooltip;
     if (this._tooltipId !== v.id) {
       this._tooltipId = v.id;
-      t.innerHTML = `${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}<small>${esc(tCountry(v.c))}</small>`;
+      const cls = activityClass(v.y);
+      t.innerHTML = `
+        <span class="tooltip-dot" style="background:${cls.color}"></span>
+        <span><b>${esc(v.zh || v.n)}</b>${v.zh ? `<small>${esc(v.n)}</small>` : ''}<small>· ${esc(tCountry(v.c))} · ${esc(formatElevation(v.el))}</small></span>`;
     }
     t.style.left = `${x}px`;
     t.style.top = `${y}px`;

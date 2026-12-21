@@ -5,62 +5,136 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="preload" as="image" href="./textures/earth_2k.jpg" crossorigin="anonymous" />
-    <title>全球火山 · three.js 3D 地球</title>
+    <title>TERRA IGNEA · 地球火脉 — 全球火山三维行星观测站</title>
     <meta
       name="description"
-      content="基于 three.js 的全球火山 3D 地球可视化：点击火山查看详情并定位到具体地点，数据来自史密森尼全球火山计划（GVP）。"
+      content="TERRA IGNEA 地球火脉：收录史密森尼全球火山计划（GVP）1209 座全新世火山，支持黑曜地幔透视、3D 海拔岩浆光柱、VEI 全球大气冲击波推演、火山尺度天际线与深度人文档案。"
     />
   </head>
   <body>
     <div id="app">
       <canvas id="globe" aria-label="全球火山 3D 地球"></canvas>
+      <div class="cinema-vignette" aria-hidden="true"></div>
 
+      <!-- 顶部三区建筑感导航栏 -->
       <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <div class="brand-text">
-            <h1>全球火山</h1>
-            <p id="stats">正在加载数据…</p>
+        <div class="brand-cluster">
+          <button
+            id="btn-drawer-toggle"
+            class="icon-pill only-desktop"
+            type="button"
+            aria-expanded="true"
+            title="收起/展开左侧火山目录抽屉 (快捷键 [ )"
+          >
+            <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+          </button>
+          <button id="btn-sidebar" class="btn btn-ghost only-mobile" type="button">目录</button>
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <div class="brand-text">
+              <div class="brand-kicker">TERRA IGNEA · HOLOCENE ARCHIVE</div>
+              <div class="brand-title-row">
+                <h1>地球火脉</h1>
+                <span class="telemetry-pill" id="telemetry-visible" title="当前筛选与时间窗口下的可见火山数">1209 ONLINE</span>
+              </div>
+              <p id="stats" class="sr-sub">正在同步行星火山目录…</p>
+            </div>
           </div>
         </div>
+
+        <!-- 中央四大核心体验支柱 -->
+        <nav class="primary-nav" aria-label="核心体验模式">
+          <button id="btn-tour" class="nav-pill" type="button" aria-pressed="false">
+            <span class="nav-idx">01</span>故事导览
+          </button>
+          <button id="btn-story-scroll" class="nav-pill" type="button" aria-pressed="false">
+            <span class="nav-idx">02</span>文明长卷
+          </button>
+          <button id="btn-insights" class="nav-pill" type="button">
+            <span class="nav-idx">03</span>科学实验室
+          </button>
+          <button id="btn-video" class="nav-pill" type="button">
+            <span class="nav-idx">04</span>实拍影像
+          </button>
+        </nav>
+
+        <!-- 右侧精密仪器簇 -->
         <div class="topbar-actions">
-          <button id="btn-sidebar" class="btn btn-ghost only-mobile" type="button">火山列表</button>
-          <button id="btn-tour" class="btn btn-ghost" type="button" aria-pressed="false">故事导览</button>
-          <button id="btn-story-scroll" class="btn btn-ghost" type="button" aria-pressed="false">长卷故事</button>
-          <button id="btn-present" class="btn btn-ghost" type="button" aria-pressed="false">演示模式</button>
-          <button id="btn-wander" class="btn btn-primary" type="button">随机发现</button>
-          <button id="btn-quiz" class="btn btn-ghost" type="button">侦探挑战</button>
-          <button id="btn-passport" class="btn btn-ghost" type="button">火山护照</button>
-          <button id="btn-glossary" class="btn btn-ghost" type="button" aria-label="知识词典与快捷键">知识词典</button>
-          <button id="btn-insights" class="btn btn-ghost" type="button">数据洞察</button>
-          <button id="btn-video" class="btn btn-ghost" type="button">火山影像</button>
+          <button id="btn-cmd" class="btn btn-cmd" type="button" title="全局命令与火山速查 (Ctrl+K / ⌘K)">
+            <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7" />
+              <path d="M16.5 16.5L13.2 13.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
+            <span>速查</span>
+            <kbd>⌘K</kbd>
+          </button>
+          <button id="btn-wander" class="btn btn-primary" type="button" title="随机奇遇一座特色火山并记入护照 (快捷键 R)">
+            ✦ 随机奇遇
+          </button>
+          <button id="btn-quiz" class="btn btn-ghost" type="button" title="火山侦探线索推理挑战">侦探</button>
+          <button id="btn-passport" class="btn btn-ghost btn-passport-pill" type="button" title="我的探索足迹与成就徽章">
+            <span>护照</span>
+            <em id="passport-lvl-badge">Lv.1</em>
+          </button>
+          <button id="btn-present" class="icon-pill only-desktop" type="button" aria-pressed="false" title="沉浸演示模式">
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+              <path d="M3 6.5V3.5h3M17 6.5V3.5h-3M3 13.5v3h3M17 13.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button id="btn-glossary" class="icon-pill" type="button" aria-label="知识词典与快捷键" title="火山学词典与快捷键指南 (?)">?</button>
         </div>
       </header>
 
+      <!-- 一键奇观直达胶囊坞（镜头+透镜+图层联合编排） -->
+      <div class="hotspot-bar" id="hotspot-bar" role="region" aria-label="行星火山奇观速达">
+        <span class="hotspot-kicker">奇观直达</span>
+        <button type="button" class="hotspot-chip" data-hotspot="ring-of-fire" title="切换黑曜地幔透视 + 3D 海拔光柱 + 流光俯冲带">
+          <i>◆</i>火环地幔透视
+        </button>
+        <button type="button" class="hotspot-chip" data-hotspot="tonga-shock" title="飞抵洪阿汤加并激发 VEI 7 全球兰姆冲击波">
+          <i>◎</i>2022 汤加巨爆
+        </button>
+        <button type="button" class="hotspot-chip" data-hotspot="vesuvius" title="飞抵那不勒斯湾维苏威火山">
+          <i>▲</i>庞贝·维苏威
+        </button>
+        <button type="button" class="hotspot-chip" data-hotspot="afar-rift" title="飞抵东非阿法尔裂谷永久熔岩湖尔塔阿雷">
+          <i>✦</i>东非熔岩湖
+        </button>
+        <button type="button" class="hotspot-chip" data-hotspot="changbaishan" title="全域科考地形观测长白山天池破火山口">
+          <i>◈</i>长白山天池
+        </button>
+      </div>
+
+      <!-- 左侧可收起火山探索抽屉 -->
       <aside class="sidebar" id="sidebar" aria-label="火山列表">
         <div class="sidebar-head">
           <label class="search">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
               <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
               <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            <input id="search" type="search" placeholder="搜索火山名称或国家/地区" autocomplete="off" />
+            <input id="search" type="search" placeholder="检索火山中文 / 拼音 / 英文 / 国家…" autocomplete="off" />
+            <kbd class="search-kbd">/</kbd>
           </label>
           <div class="tabs" role="tablist">
-            <button class="tab is-active" data-tab="featured" role="tab" type="button">著名火山</button>
-            <button class="tab" data-tab="recent" role="tab" type="button">近期喷发</button>
-            <button class="tab" data-tab="all" role="tab" type="button">全部</button>
+            <button class="tab is-active" data-tab="featured" role="tab" type="button">殿堂名山</button>
+            <button class="tab" data-tab="recent" role="tab" type="button">当代活跃</button>
+            <button class="tab" data-tab="all" role="tab" type="button">全目录</button>
+            <button class="tab" data-tab="favorites" role="tab" type="button">星标</button>
           </div>
           <details class="sidebar-section" id="filters-panel">
-            <summary>筛选与图层 <small>国家 · 地区 · 编码</small></summary>
+            <summary>多维筛选与编码 <small>国家 · 海拔 · 视觉映射</small></summary>
             <div class="sidebar-section-body">
               <div class="filters">
                 <label class="filter">
-                  <span>国家</span>
+                  <span>国家 / 区域</span>
                   <select id="filter-country"><option value="">全部国家</option></select>
                 </label>
                 <label class="filter">
-                  <span>活动</span>
+                  <span>喷发纪元</span>
                   <select id="filter-activity">
                     <option value="">全部时段</option>
                     <option value="recent">2000 年后</option>
@@ -70,14 +144,14 @@
                   </select>
                 </label>
                 <label class="filter">
-                  <span>地区</span>
-                  <select id="filter-region"><option value="">全部地区</option></select>
+                  <span>火山带</span>
+                  <select id="filter-region"><option value="">全部火山区</option></select>
                 </label>
                 <label class="filter">
-                  <span>海拔</span>
+                  <span>高程带</span>
                   <select id="filter-elevation">
-                    <option value="">全部海拔</option>
-                    <option value="submarine">海底火山</option>
+                    <option value="">全部高程</option>
+                    <option value="submarine">深海/水下</option>
                     <option value="low">低于 1000 米</option>
                     <option value="mid">1000–3000 米</option>
                     <option value="high">3000 米以上</option>
@@ -87,7 +161,7 @@
               </div>
               <div class="marker-controls">
                 <label class="filter">
-                  <span>标记编码</span>
+                  <span>色彩编码</span>
                   <select id="marker-encoding" aria-label="标记编码">
                     <option value="activity">活动年代</option>
                     <option value="evidence">证据等级</option>
@@ -95,74 +169,154 @@
                   </select>
                 </label>
                 <label class="filter">
-                  <span>图层</span>
+                  <span>显示集</span>
                   <select id="layer-mode" aria-label="图层模式">
                     <option value="all">全部火山</option>
-                    <option value="famous">著名火山</option>
+                    <option value="famous">殿堂名山</option>
                     <option value="active">2000 年后</option>
                   </select>
                 </label>
               </div>
             </div>
           </details>
-          <section class="featured-stories" aria-label="精选故事">
-            <div class="featured-stories-head">
-              <span>精选故事</span>
-              <small>每日聚焦 · 非实时</small>
+          <details class="sidebar-section" id="discover-panel">
+            <summary>每日发现与纪事选粹 <small>历史科普 · 非实时</small></summary>
+            <div class="sidebar-section-body">
+              <div id="featured-stories"></div>
+              <div class="daily-discovery" aria-label="每日发现">
+                <div id="daily-content"></div>
+              </div>
             </div>
-            <div id="featured-stories"></div>
-          </section>
+          </details>
         </div>
-        <section class="daily-discovery" aria-label="每日发现">
-          <div class="daily-head"><span>每日发现</span><small>非实时 · 历史资料</small></div>
-          <div id="daily-content"></div>
-        </section>
         <div class="list" id="list" role="list"></div>
         <div class="legend" id="legend" aria-label="图例"></div>
       </aside>
 
+      <!-- 右侧火山档案与地球物理面板 -->
       <section class="detail" id="detail" aria-hidden="true" aria-label="火山详情"></section>
 
-      <div class="timeline" id="timeline">
-        <button class="timeline-play" id="timeline-play" type="button" aria-label="播放时间轴">▶</button>
-        <div class="timeline-main">
-          <div class="timeline-top">
-            <span class="timeline-label">历史喷发时间轴</span>
-            <select class="timeline-window" id="timeline-window" aria-label="时间观察窗口" title="时间观察窗口">
-              <option value="cumulative">累计至今</option>
-              <option value="rolling5">滚动 5 年</option>
-              <option value="decade">完整十年</option>
-              <option value="single">单一年份</option>
-            </select>
-            <span class="timeline-year" id="timeline-year">2026</span>
-          </div>
-          <div class="timeline-track">
-            <input type="range" id="timeline-range" min="1" max="2026" value="2026" step="1" aria-label="喷发年份" />
-            <div class="timeline-events" id="timeline-events" aria-label="著名喷发事件"></div>
-          </div>
-          <div class="timeline-ticks">
-            <span>公元 1</span><span>1000</span><span>1500</span><span>1800</span><span>2000</span><span>至今</span>
-          </div>
+      <!-- 模拟推演悬浮状态条 -->
+      <div class="sim-banner" id="sim-banner" hidden role="status" aria-live="polite">
+        <span class="sim-pulse-dot" aria-hidden="true"></span>
+        <div class="sim-banner-text">
+          <strong id="sim-banner-title">物理推演运行中</strong>
+          <small id="sim-banner-sub">球面兰姆冲击波 + 平流层风带气溶胶扩散（教学模拟 · 非实时监测）</small>
         </div>
-        <button class="timeline-reset" id="timeline-reset" type="button" title="显示全部">全部</button>
+        <button type="button" class="sim-stop-btn" id="sim-banner-stop">终止推演</button>
       </div>
 
-      <div class="controls" id="controls">
-        <button class="chip is-on" id="toggle-rotate" type="button" aria-pressed="true">自动旋转</button>
-        <button class="chip" id="toggle-plates" type="button" aria-pressed="false">板块边界</button>
-        <button class="chip" id="toggle-hd" type="button" aria-pressed="false">高清地表</button>
-        <button class="chip" id="toggle-cinema" type="button" aria-pressed="true">电影光影</button>
-        <button class="chip" id="toggle-audio" type="button" aria-pressed="false">环境音</button>
-        <button class="chip" id="btn-reset" type="button">重置视角</button>
+      <!-- 双火山大圆连线浮标 -->
+      <div class="arc-banner" id="arc-banner" hidden>
+        <span id="arc-banner-text"></span>
+        <button type="button" id="arc-banner-clear">清除飞线</button>
+      </div>
+
+      <!-- 空间化底部双层控制台（精简克制、主次分明） -->
+      <div class="bottom-dock" id="bottom-dock">
+        <div class="timeline" id="timeline">
+          <button class="timeline-play" id="timeline-play" type="button" aria-label="播放时间轴">▶</button>
+          <div class="timeline-main">
+            <div class="timeline-top">
+              <span class="timeline-label">CHRONOLOGY · 历史喷发纪年</span>
+              <select class="timeline-window" id="timeline-window" aria-label="时间观察窗口" title="时间观察窗口">
+                <option value="cumulative">累计至今</option>
+                <option value="rolling5">滚动 5 年</option>
+                <option value="decade">完整十年</option>
+                <option value="single">单一年份</option>
+              </select>
+              <span class="timeline-year" id="timeline-year">2026</span>
+            </div>
+            <div class="timeline-track">
+              <input type="range" id="timeline-range" min="1" max="2026" value="2026" step="1" aria-label="喷发年份" />
+              <div class="timeline-events" id="timeline-events" aria-label="著名喷发事件"></div>
+            </div>
+            <div class="timeline-ticks">
+              <span>1 AD</span><span>1000</span><span>1500</span><span>1800</span><span>2000</span><span>2026</span>
+            </div>
+          </div>
+          <button class="timeline-reset" id="timeline-reset" type="button" title="显示全部纪元">全纪元</button>
+        </div>
+
+        <div class="controls" id="controls">
+          <!-- 星球视觉透镜快切 -->
+          <div class="style-seg lens-seg" id="lens-switcher" role="group" aria-label="星球视觉透镜">
+            <button class="seg-btn is-on" data-planet-lens="orbit" type="button" title="写实昼夜大气与海洋太阳金辉反射">苍穹写实</button>
+            <button class="seg-btn" data-planet-lens="magma" type="button" title="暗黑玄武岩地壳与地幔热脉 X-Ray 透视">黑曜地幔</button>
+            <button class="seg-btn" data-planet-lens="relief" type="button" title="退去黑夜与云雾，清晰展现全球海底海沟与山脉">全域地形</button>
+          </div>
+
+          <!-- 火山三维形态快切 -->
+          <div class="style-seg" id="style-switcher" role="group" aria-label="3D 火山图层形态">
+            <button class="seg-btn is-on" data-visual-style="markers" type="button" title="经典发光火山标点 (快捷键 1)">星火</button>
+            <button class="seg-btn" data-visual-style="spikes" type="button" title="按真实海拔高度生长的 3D 岩浆光柱 (快捷键 2)">3D 光柱</button>
+            <button class="seg-btn" data-visual-style="heatmap" type="button" title="环太平洋火环与裂谷带热力场 (快捷键 3)">火环热力</button>
+          </div>
+
+          <button class="chip" id="toggle-plates" type="button" aria-pressed="false" title="橙红=俯冲消亡海沟 · 青蓝=洋中脊/断层 (快捷键 P)">板块流光</button>
+          <button class="chip" id="toggle-grid" type="button" aria-pressed="false" title="全息天体经纬坐标网 (快捷键 G)">经纬网</button>
+          <button class="chip" id="toggle-audio" type="button" aria-pressed="false" title="合成深空地幔轰鸣与交互声纳 (快捷键 M)">声景</button>
+
+          <!-- 次级光学与昼夜参数收纳舱，彻底告别按钮堆砌 -->
+          <details class="studio-popover" id="studio-popover">
+            <summary class="chip">光学舱 ▴</summary>
+            <div class="studio-popover-card">
+              <div class="studio-popover-title">OPTICS &amp; ORBIT STUDIO</div>
+              <label class="studio-row">
+                <span>晨昏线太阳经度</span>
+                <input type="range" id="sun-range" min="0" max="360" value="45" step="1" aria-label="太阳照射经度" />
+              </label>
+              <div class="studio-toggles">
+                <button class="chip is-on" id="toggle-rotate" type="button" aria-pressed="true">自动自转</button>
+                <button class="chip" id="toggle-hd" type="button" aria-pressed="false">8K 地表</button>
+                <button class="chip is-on" id="toggle-cinema" type="button" aria-pressed="true">电影泛光</button>
+                <button class="chip" id="btn-reset" type="button">重置轨道</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- 实时空间轨道遥测读数（与地球中心光轴严格同轴，零遮挡） -->
+        <div class="orbital-telemetry" id="orbital-telemetry" aria-hidden="true">
+          <span id="telemetry-coords">LAT 16.00°N · LON 134.00°E</span>
+          <span class="telemetry-sep">/</span>
+          <span id="telemetry-alt">ALT 14,140 KM</span>
+          <span class="telemetry-sep">/</span>
+          <span id="telemetry-lens">LENS · TRUE ORBIT</span>
+        </div>
       </div>
 
       <div class="marker-label" id="marker-label" hidden></div>
       <div class="tooltip" id="tooltip" hidden></div>
+      <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+
+      <!-- 全局 Ctrl+K 命令舱 -->
+      <div class="cmd-modal" id="cmd-modal" hidden>
+        <div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="观测站全局命令舱">
+          <div class="cmd-input-wrap">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+              <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <input id="cmd-input" type="text" placeholder="输入火山名（支持拼音/英文/国家）或切换星球透镜与推演指令…" autocomplete="off" />
+            <kbd>ESC</kbd>
+          </div>
+          <div class="cmd-results" id="cmd-results" role="listbox"></div>
+          <footer class="cmd-foot">
+            <span><kbd>↑</kbd><kbd>↓</kbd> 导航</span>
+            <span><kbd>Enter</kbd> 执行 / 飞越</span>
+            <span><kbd>[</kbd> 收起目录 · <kbd>R</kbd> 随机奇遇 · <kbd>1-3</kbd> 三维形态</span>
+          </footer>
+        </div>
+      </div>
 
       <div class="video-modal" id="video-modal" hidden>
         <div class="video-dialog" role="dialog" aria-modal="true" aria-label="火山影像">
           <header class="video-head">
-            <h2>火山影像</h2>
+            <div>
+              <span class="data-badge">ERUPTION CINEMA</span>
+              <h2>火山实拍影像馆</h2>
+            </div>
             <button class="icon-btn" id="video-close" type="button" aria-label="关闭">×</button>
           </header>
           <div class="video-body">
@@ -181,12 +335,12 @@
       </div>
 
       <div class="data-modal" id="data-modal" hidden>
-        <div class="data-dialog" role="dialog" aria-modal="true" aria-label="数据洞察">
+        <div class="data-dialog" role="dialog" aria-modal="true" aria-label="科学实验室与数据洞察">
           <header class="data-head">
             <div>
-              <span class="data-badge">DATA INSIGHTS</span>
-              <h2>全球火山数据洞察</h2>
-              <p>基于史密森尼全球火山计划（GVP）的 1209 座火山数据</p>
+              <span class="data-badge">PLANETARY VOLCANISM LABORATORY</span>
+              <h2>全球火山尺度天际线与多维数据洞察</h2>
+              <p>基于史密森尼全球火山计划（GVP）1209 座全新世火山的高程比例尺、纬度分布与岩石地球化学矩阵</p>
             </div>
             <button class="icon-btn" id="data-close" type="button" aria-label="关闭">×</button>
           </header>
@@ -198,9 +352,9 @@
         <div class="data-dialog glossary-dialog" role="dialog" aria-modal="true" aria-label="知识词典与快捷键">
           <header class="data-head">
             <div>
-              <span class="data-badge">FIELD GUIDE</span>
-              <h2>知识词典与快捷键</h2>
-              <p>读懂火山数据，快速上手地球探索</p>
+              <span class="data-badge">FIELD GUIDE &amp; CONTROLS</span>
+              <h2>火山学词典与操作手册</h2>
+              <p>读懂行星地质遥测指标，掌握全部空间快捷键</p>
             </div>
             <button class="icon-btn" id="glossary-close" type="button" aria-label="关闭">×</button>
           </header>
@@ -227,8 +381,8 @@
           <header class="data-head">
             <div>
               <span class="data-badge">EXPLORER PASSPORT</span>
-              <h2>我的火山护照</h2>
-              <p>每一次点击都会留下足迹，探索越多，解锁越多</p>
+              <h2>我的火山探索护照</h2>
+              <p>每一次飞越与推理都会镌刻足迹，逐步点亮七枚行星探索徽章</p>
             </div>
             <button class="icon-btn" id="passport-close" type="button" aria-label="关闭">×</button>
           </header>
@@ -241,16 +395,14 @@
           <header class="data-head">
             <div>
               <span class="data-badge">VOLCANO DETECTIVE</span>
-              <h2>火山侦探挑战</h2>
-              <p>根据线索认出火山，答对 4 题解锁“火山侦探”徽章</p>
+              <h2>火山侦探推理挑战</h2>
+              <p>依据构造区、地貌类型、高程与喷发纪元锁定目标，答对 4 题解锁“火山侦探”徽章</p>
             </div>
             <button class="icon-btn" id="quiz-close" type="button" aria-label="关闭">×</button>
           </header>
           <div class="data-body" id="quiz-body"></div>
         </div>
       </div>
-
-      <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
 
       <aside class="tour-card" id="tour-card" hidden aria-live="polite" aria-label="故事导览">
         <header class="tour-head">
@@ -278,9 +430,9 @@
       <div class="story-scroll" id="story-scroll" hidden role="dialog" aria-modal="true" aria-label="长卷故事">
         <header class="story-scroll-head">
           <div>
-            <span class="story-scroll-badge">纪录片长卷</span>
-            <h2>六次改变认知的喷发</h2>
-            <p>向下滚动，跟随地球镜头穿越两个世纪。</p>
+            <span class="story-scroll-badge">DOCUMENTARY CHRONICLE · 纪录片长卷</span>
+            <h2>六次改写人类认知的喷发</h2>
+            <p>向下滚动，跟随行星轨道镜头穿越两千年火山史。</p>
           </div>
           <div class="story-scroll-actions">
             <div class="story-progress-track" aria-hidden="true"><span data-story-progress></span></div>
@@ -301,7 +453,7 @@
         <div class="terrain-dialog" role="dialog" aria-modal="true" aria-label="3D 火山地形">
           <header class="terrain-head">
             <div class="terrain-heading">
-              <span class="terrain-badge">3D 地形</span>
+              <span class="terrain-badge">3D SATELLITE TOPOGRAPHY</span>
               <h2 id="terrain-title">火山地形</h2>
               <p id="terrain-sub"></p>
             </div>
@@ -319,10 +471,11 @@
                 <button type="button" data-terrain-view="overview">全景</button>
                 <button type="button" data-terrain-view="side">侧视</button>
                 <button type="button" data-terrain-view="top">俯视</button>
+                <button type="button" data-terrain-orbit title="360° 自动环绕航拍火山口">环绕航拍</button>
               </div>
               <div class="terrain-analysis-btns" aria-label="地形分析工具">
                 <button type="button" data-terrain-tool="replay">喷发回放</button>
-                <button type="button" data-terrain-tool="profile">地形剖面</button>
+                <button type="button" data-terrain-tool="profile">多向剖面</button>
                 <button type="button" data-terrain-tool="measure">测距测面</button>
                 <button type="button" data-terrain-tool="compare">多火山对比</button>
               </div>
@@ -339,8 +492,11 @@
       </div>
 
       <div class="loading" id="loading">
-        <div class="loading-ring" aria-hidden="true"></div>
-        <p>正在加载地球与火山数据…</p>
+        <div class="loading-mark">
+          <div class="loading-ring" aria-hidden="true"></div>
+          <span class="loading-kicker">TERRA IGNEA</span>
+        </div>
+        <p>正在校准地球火脉与 1,209 座全新世火山坐标…</p>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>
