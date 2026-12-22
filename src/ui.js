@@ -28,9 +28,7 @@ import { activityScore, similarVolcanoes } from './metrics.js';
 import { platformLinks, satelliteLinks, curatedLinks } from './links.js';
 import { TIMELINE_EVENTS, getVolcanoStory } from './stories.js';
 import { VEI_SPECS, getWindBelt, buildTectonicSvg } from './geophysics.js';
-import { buildScaleSkylineSvg } from './skyline.js';
 import { LavaRunGame } from './game.js';
-import { renderReport, downloadReport } from './report.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -53,7 +51,8 @@ const legacyVideoUrl = (src) => {
   }
   if (!name) return null;
   try { name = decodeURIComponent(name); } catch { /* 保留原始文件名 */ }
-  return `${BASE}videos/${name}`;
+  // 与 upload:media 的 COS_MEDIA_PREFIX 默认前缀保持一致
+  return `${BASE}media/videos/${name}`;
 };
 
 const esc = (s) =>
@@ -287,6 +286,9 @@ export class UI {
       reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
       onEvent: (ev) => this._onGameEvent(ev)
     });
+    this.el.detail.inert = true; // 初始详情面板离屏
+    this._syncSidebarInert();
+    window.addEventListener('resize', () => this._syncSidebarInert());
 
     const countries = [...new Set(this.list.map((v) => v.c).filter(Boolean))]
       .map((c) => [c, tCountry(c)])
@@ -544,6 +546,7 @@ export class UI {
 
     document.getElementById('btn-sidebar')?.addEventListener('click', () => {
       el.sidebar.classList.toggle('is-open');
+      this._syncSidebarInert();
     });
 
     // 点击外部自动收起底栏光学参数浮层
@@ -609,11 +612,16 @@ export class UI {
     this.el.gameStart?.addEventListener('click', () => this.game?.start());
     this.el.gameOverlay?.addEventListener('click', (e) => { if (e.target === this.el.gameOverlay) this.game?.start(); });
     document.getElementById('btn-passport')?.addEventListener('click', () => this.openPassport());
-    document.getElementById('btn-report')?.addEventListener('click', () => {
-      const canvas = renderReport(this.passport, this.list);
-      if (canvas && downloadReport(canvas)) {
-        this.showToast('火脉观测报告已生成 · 图片已开始下载');
-      } else {
+    document.getElementById('btn-report')?.addEventListener('click', async () => {
+      try {
+        const { renderReport, downloadReport } = await import('./report.js');
+        const canvas = renderReport(this.passport, this.list);
+        if (canvas && downloadReport(canvas)) {
+          this.showToast('火脉观测报告已生成 · 图片已开始下载');
+        } else {
+          this.showToast('报告生成失败，请稍后重试');
+        }
+      } catch {
         this.showToast('报告生成失败，请稍后重试');
       }
     });
@@ -790,10 +798,15 @@ export class UI {
         if (!focusables.length) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        if (!dialog.contains(active)) {
+          // 焦点通过点击背景或读屏虚拟光标跑到弹窗外，立即拉回
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first.focus();
         }
@@ -816,6 +829,14 @@ export class UI {
     const prev = this._modalFocusStack?.get(el);
     if (prev && prev.isConnected) prev.focus();
     this._modalFocusStack?.delete(el);
+  }
+
+  /** 窄屏下侧栏收起时设为 inert，避免 Tab 跳进离屏控件 */
+  _syncSidebarInert() {
+    const el = this.el?.sidebar;
+    if (!el) return;
+    const narrow = window.innerWidth <= 900;
+    el.inert = narrow && !el.classList.contains('is-open');
   }
 
   /* ---------- 全局命令面板 (Ctrl+K) ---------- */
@@ -1120,8 +1141,9 @@ export class UI {
   showToast(message) {
     const el = this.el.toast;
     if (!el) return;
-    el.innerHTML = message;
+    // 先移除 hidden 让 live region 进入可访问树，再于下一帧写入内容，读屏器才会播报
     el.hidden = false;
+    requestAnimationFrame(() => { el.innerHTML = message; });
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
   }
@@ -1177,7 +1199,6 @@ export class UI {
       btn.type = 'button';
       btn.className = 'item';
       btn.dataset.id = v.id;
-      btn.setAttribute('role', 'listitem');
       btn.innerHTML = `
         <span class="dot" style="background:${cls.color};color:${cls.color}"></span>
         <span class="item-main">
@@ -1274,12 +1295,14 @@ export class UI {
     }
     this._highlightSelected(scroll);
     this.el.sidebar.classList.remove('is-open');
+    this._syncSidebarInert();
 
     if (!v) {
       this.detailOpen = false;
       document.body.classList.remove('detail-open');
       this.el.detail.classList.remove('is-open');
       this.el.detail.setAttribute('aria-hidden', 'true');
+      this.el.detail.inert = true;
       this.el.label.hidden = true;
       this.onRadarArcs?.([]);
       return;
@@ -1295,9 +1318,10 @@ export class UI {
     this.detailView = 'overview';
     this.el.detail.innerHTML = this._detailHtml(v);
     this._renderSimilar(v);
-    this.el.detail.classList.add('is-open');
-    this.el.detail.setAttribute('aria-hidden', 'false');
-    this.el.detail.querySelector('.detail-body').scrollTop = 0;
+      this.el.detail.classList.add('is-open');
+      this.el.detail.setAttribute('aria-hidden', 'false');
+      this.el.detail.inert = false;
+      this.el.detail.querySelector('.detail-body').scrollTop = 0;
     this.el.label.innerHTML = `${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}`;
     this._syncRadarArcs(v);
     this.onLayoutChange?.();
@@ -1559,7 +1583,7 @@ export class UI {
       const archive = mod.getArchive(volcanoId);
       const mystery = mysteryId ? mod.MYSTERIES.find((m) => m.id === mysteryId) : null;
       if (!archive && !mystery) {
-        el.archiveBody.innerHTML = '<div class="video-placeholder">这座火山暂未收录多章长文档案；推荐前往维苏威、皮纳图博、坦博拉、喀拉喀托、圣海伦斯、洪阿汤加、富士山、长白山、基拉韦厄、埃特纳、艾雅法拉或尼拉贡戈体验完整人文独白档案。</div>';
+        el.archiveBody.innerHTML = '<div class="video-placeholder">这座火山暂未收录多章长文档案；推荐前往维苏威、皮纳图博、基拉韦厄、尼拉贡戈、斯特龙博利、富士山、喀拉喀托、圣托里尼、尔塔阿雷、克柳切夫斯科伊、埃里伯斯或比亚里卡体验完整人文独白档案。</div>';
         return;
       }
       document.getElementById('archive-title').textContent = archive?.title || mystery?.title || '未解之谜';
@@ -1891,7 +1915,11 @@ export class UI {
     }
     // 每次打开动态更新真实比例尺天际线（将当前选中的火山动态插入天际线对比）
     const skylineSlot = el.dataBody.querySelector('[data-slot="skyline"]');
-    if (skylineSlot) skylineSlot.innerHTML = buildScaleSkylineSvg(this.currentV);
+    if (skylineSlot) {
+      import('./skyline.js').then(({ buildScaleSkylineSvg }) => {
+        if (skylineSlot.isConnected) skylineSlot.innerHTML = buildScaleSkylineSvg(this.currentV);
+      }).catch(() => {});
+    }
 
     this._renderCompare();
     this.loadDetails()
@@ -2429,7 +2457,8 @@ export class UI {
       const data = await res.json();
       this.clips = (data.clips || []).map((c) => ({
         ...c,
-        url: resolveMediaUrl(c.src, 'videos/'),
+        // src 为 manifest 中的相对路径（如 media/videos/xxx.webm），poster 在 public/videos/posters/ 下
+        url: resolveMediaUrl(c.src, ''),
         posterUrl: resolveMediaUrl(c.poster, 'videos/')
       }));
     } catch {

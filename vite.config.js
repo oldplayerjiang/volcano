@@ -13,12 +13,14 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
-    chunkSizeWarningLimit: 1200,
+    // 保持默认告警阈值，避免大 chunk 回归被掩盖；Cesium 已显式分包，告警仅代表真实异常
+    chunkSizeWarningLimit: 500,
     rollupOptions: {
       output: {
-        // three 体积大且稳定，单独成块以便业务代码更新时复用长期缓存
+        // 大依赖单独成块以便业务代码更新时复用长期缓存
         manualChunks(id) {
           if (id.includes('node_modules/three')) return 'three';
+          if (id.includes('node_modules/cesium')) return 'cesium';
         }
       }
     }

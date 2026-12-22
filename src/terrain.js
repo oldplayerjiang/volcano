@@ -553,6 +553,8 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
     stopOrbit();
     stopEruption();
     resetTools();
+    // 弹窗关闭后暂停 Cesium 渲染循环，避免隐藏时仍持续占用 GPU/CPU
+    if (viewer) viewer.useDefaultRenderLoop = false;
     if (modal) modal.hidden = true;
     onClose?.();
   };
@@ -656,6 +658,7 @@ export function setupTerrain({ container: containerEl, list = [], status, closeB
     async open(volcano) {
       if (!modal) return;
       modal.hidden = false;
+      if (viewer) viewer.useDefaultRenderLoop = true;
       currentVolcano = volcano;
       stopOrbit();
       stopEruption();

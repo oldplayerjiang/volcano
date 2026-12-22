@@ -51,12 +51,18 @@ const pinyinFor = (text) => {
   return `${full} ${initials}`;
 };
 
+/** 英文数词 → 数字，用于“three eruptions”这类明确写出的次数 */
+const WORD_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20 };
+
 /** 仅从 GVP 地质摘要中抽取明确写出的“N eruptions”，不做推测或补算 */
 const parseEruptionCount = (summary) => {
   if (!summary) return null;
-  const match = summary.match(/\b((?:more than|over|at least|about|approximately|roughly)\s+)?(\d{1,4})\s+(?:confirmed\s+|historical\s+|known\s+|recorded\s+)?eruptions\b/i);
+  // 先剔除“VEI 3-4 eruptions”这类强度区间，避免把上限误当作次数
+  // 把 “VEI 3-4 eruptions” 折叠为 “eruptions”，保留次数词（如 three）与 eruptions 的关联
+  const cleaned = summary.replace(/VEI\s+\d+\s*[-\u2013]\s*\d+\s+(eruptions?)/gi, '$1');
+  const match = cleaned.match(/\b((?:more than|over|at least|about|approximately|roughly)\s+)?(\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\s+(?:confirmed\s+|historical\s+|known\s+|recorded\s+)?eruptions\b/i);
   if (!match) return null;
-  const count = Number(match[2]);
+  const count = WORD_NUMBERS[match[2].toLowerCase()] ?? Number(match[2]);
   if (!Number.isFinite(count) || count <= 0) return null;
   // 未带程度词时排除“1631 eruption”这类年份误判；年份也不应被当作次数
   if (!match[1] && count >= 1000 && count <= new Date().getFullYear()) return null;

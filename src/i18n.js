@@ -60,7 +60,7 @@ const SETTING_ZH = {
 const CRUST_ZH = {
   'Continental crust (> 25 km)': '大陆地壳（>25 km）',
   'Oceanic crust (< 15 km)': '大洋地壳（<15 km）',
-  'Intermediate crust (15-25 km)': '中等地壳（15–25 km）',
+  'Intermediate crust (15-25 km)': '过渡型地壳（15–25 km）',
   'Crustal thickness unknown': '地壳厚度未知'
 };
 
@@ -326,6 +326,8 @@ export const tCountry = (v) => COUNTRY_ZH[v] ?? v ?? '未知';
 /** 最近喷发年份的显示文本 */
 export function formatYear(y) {
   if (y === null || y === undefined) return '年代不明';
+  // GVP 的 0 表示公元前后交界/年代不明，公历无公元 0 年
+  if (y === 0) return '年代不明（公元前后）';
   if (y < 0) return `公元前 ${Math.abs(y)} 年`;
   return `${y} 年`;
 }
@@ -371,11 +373,11 @@ export function elevationBand(el) {
 /** VEI 只标注公开史实中明确给出的等级 */
 export function tVei(vei) {
   if (!Number.isFinite(vei)) return '未分级';
-  if (vei >= 8) return 'VEI 8 · 灾难级';
-  if (vei === 7) return 'VEI 7 · 超大规模';
-  if (vei === 6) return 'VEI 6 · 极大规模';
-  if (vei === 5) return 'VEI 5 · 大规模';
-  if (vei === 4) return 'VEI 4 · 中等规模';
+  if (vei >= 8) return 'VEI 8 · 行星级超级火山事件';
+  if (vei === 7) return 'VEI 7 · 超巨型破火山口崩塌';
+  if (vei === 6) return 'VEI 6 · 巨型平流层喷发';
+  if (vei === 5) return 'VEI 5 · 特大普林尼式喷发';
+  if (vei === 4) return 'VEI 4 · 灾难性普林尼喷发';
   return `VEI ${vei}`;
 }
 

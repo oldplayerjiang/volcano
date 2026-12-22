@@ -79,7 +79,7 @@ const globe = new Globe(canvas, {
     if (!btn) return;
     btn.classList.toggle('is-on', on);
     btn.setAttribute('aria-pressed', String(on));
-    localStorage.setItem('volcano-globe-hd', on ? '1' : '0');
+    try { localStorage.setItem('volcano-globe-hd', on ? '1' : '0'); } catch { /* 存储被禁用时忽略 */ }
   },
   onFlyStart: (angle) => ambient.playFly(angle),
   onLensChange: (lens) => {
@@ -236,8 +236,9 @@ async function start() {
   });
 
   function showCompareArc(a, b) {
-    compareArcActive = true;
+    // 先清除选中（select 内部会清飞线），再置标志，避免标志被 select(null) 重置
     select(null);
+    compareArcActive = true;
     const km = Math.round(haversineKm(a.la, a.lo, b.la, b.lo));
     globe.setConnectionArcs([
       {
@@ -274,6 +275,12 @@ async function start() {
       if (presenting) el.setAttribute('aria-hidden', 'true');
       else el.removeAttribute('aria-hidden');
     });
+    // 退出演示时恢复面板的真实离屏状态（由 UI 的打开状态决定，而非一律可聚焦）
+    if (!presenting) {
+      const detail = document.getElementById('detail');
+      if (detail) detail.inert = !ui?.detailOpen;
+      ui?._syncSidebarInert?.();
+    }
     const exit = document.getElementById('present-exit');
     if (exit) {
       exit.hidden = !presenting;
@@ -419,7 +426,7 @@ async function start() {
       const tonga = list.find((v) => v.id === '243040');
       if (tonga) {
         select(tonga, { detailView: 'geophysics', distance: 2.38 });
-        startSimulation(tonga, 7);
+        startSimulation(tonga, 5);
       }
     } else if (key === 'vesuvius') {
       stopSimulation();
@@ -518,7 +525,7 @@ async function start() {
     getAudio: () => ambient,
     onGameEvent: (ev) => {
       if (ev.type === 'over' && ev.score > 0) {
-        ui.showToast('熔岩逃生结束 · 得分 <b>' + ev.score + '</b> · 最高 <b>' + ev.best + '</b>');
+        ui.showToast('熔岩逃生结束 · 得分 <b>' + Math.floor(ev.score) + '</b> · 最高 <b>' + Math.floor(ev.best) + '</b>');
       }
     },
     onChronicleAction: (cmd) => {
@@ -745,7 +752,8 @@ async function start() {
       globe.setHighDetail(!globe.hdEnabled);
     });
   }
-  const savedHd = localStorage.getItem('volcano-globe-hd');
+  let savedHd = null;
+  try { savedHd = localStorage.getItem('volcano-globe-hd'); } catch { /* 存储被禁用时忽略 */ }
   globe.setHighDetail(savedHd === '1');
 
   const cinemaBtn = document.getElementById('toggle-cinema');
@@ -755,7 +763,8 @@ async function start() {
     cinemaBtn.setAttribute('aria-pressed', String(globe.postProcessingEnabled));
   };
   if (cinemaBtn) {
-    const savedCinema = localStorage.getItem('volcano-globe-cinema');
+    let savedCinema = null;
+    try { savedCinema = localStorage.getItem('volcano-globe-cinema'); } catch { /* 存储被禁用时忽略 */ }
     globe.enablePostProcessing(
       savedCinema === null ? globe.postProcessingEnabled : savedCinema === '1'
     );
@@ -763,7 +772,7 @@ async function start() {
     cinemaBtn.addEventListener('click', () => {
       const next = !globe.postProcessingEnabled;
       globe.enablePostProcessing(next);
-      localStorage.setItem('volcano-globe-cinema', next ? '1' : '0');
+      try { localStorage.setItem('volcano-globe-cinema', next ? '1' : '0'); } catch { /* 存储被禁用时忽略 */ }
       syncCinema();
     });
   }
@@ -785,6 +794,8 @@ async function start() {
       !document.getElementById('quiz-modal')?.hidden ||
       !document.getElementById('video-modal')?.hidden ||
       !document.getElementById('terrain-modal')?.hidden ||
+      !document.getElementById('chronicle-modal')?.hidden ||
+      !document.getElementById('game-modal')?.hidden ||
       scrollStory?.active;
     if (presenting && !scrollStory?.active) {
       if (e.key === 'Escape') {
@@ -1043,7 +1054,7 @@ async function start() {
   });
 
   window.addEventListener('resize', () => {
-    globe.resize();
+    // globe.resize() 由 globe 内部的 ResizeObserver 负责，避免重复重建 render target
     updateLayout();
   });
 
@@ -1057,7 +1068,7 @@ async function start() {
     .catch((err) => console.warn(err));
 
   const initialParams = hashParams();
-  const hasDeepLink = Boolean(initialParams.get('v') || initialParams.get('story'));
+  const hasDeepLink = Boolean(initialParams.get('v') || initialParams.get('story') || initialParams.get('chronicle'));
   if (!hasDeepLink && globe.playIntro()) {
     document.body.classList.add('intro-playing');
     setTimeout(() => document.body.classList.remove('intro-playing'), 3400);
@@ -1073,6 +1084,15 @@ async function start() {
     const lensParam = params.get('lens');
     if (lensParam && ['orbit', 'magma', 'relief'].includes(lensParam)) {
       globe.setPlanetLens(lensParam);
+    }
+    const chronicleId = params.get('chronicle');
+    if (chronicleId) {
+      const idx = CHRONICLE_EVENTS.findIndex((e) => e.id === chronicleId);
+      if (idx >= 0) {
+        ui.openChronicle(CHRONICLE_EVENTS);
+        chronicle.go(idx);
+        return;
+      }
     }
     const storyId = params.get('story');
     if (storyId) {

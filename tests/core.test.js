@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { amapUrl, haversineKm, wgs84ToGcj02 } from '../src/coords.js';
 import { GLOSSARY, SHORTCUTS } from '../src/glossary.js';
-import { activityClass, formatYear, tEvidence, tType } from '../src/i18n.js';
+import { activityClass, formatYear, tEvidence, tType, tVei } from '../src/i18n.js';
 import { addVisited, emptyPassport, evaluateBadges, loadPassport, markBadges, passportStats, savePassport } from '../src/passport.js';
 import { buildQuiz } from '../src/quiz.js';
 import { ARCHIVES, MYSTERIES, getArchive, getDailyMystery } from '../src/narrative.js';
@@ -189,6 +189,29 @@ describe('火山数据完整性', () => {
   });
 });
 
+
+
+describe('数据一致性与边界修复', () => {
+  it('GVP 的 0 年不再显示为公元 0 年', () => {
+    expect(formatYear(0)).toContain('年代不明');
+    expect(formatYear(-79)).toContain('公元前');
+    expect(formatYear(1815)).toBe('1815 年');
+  });
+
+  it('VEI 描述在两个模块中一致', () => {
+    // tVei 的关键描述应与 geophysics 的 VEI_SPECS 名称一致
+    expect(tVei(4)).toContain('灾难性普林尼喷发');
+    expect(tVei(5)).toContain('特大普林尼式喷发');
+    expect(tVei(7)).toContain('超巨型破火山口崩塌');
+    expect(tVei(8)).toContain('行星级超级火山事件');
+  });
+
+  it('Tolhuaca 喷发次数不再误抽 VEI 上限', () => {
+    const d = JSON.parse(readFileSync(new URL('../public/data/details-core.json', import.meta.url), 'utf8'));
+    expect(d['357093'].eruptionCount).toBe(3);
+    expect(d['357093'].eruptionCountPhrase).toBe('three eruptions');
+  });
+});
 
 describe('行星编年史 · 时间机器', () => {
   const events = [

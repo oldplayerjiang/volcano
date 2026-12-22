@@ -24,7 +24,7 @@ const CHAPTER_EVENTS = TOUR_CHAPTERS.map((c, i) => ({
 
 /** 现代持续观测节点：让年表延伸到当下，展示“活着的地球” */
 const LIVE_EVENTS = [
-  { id: 'live-etna', year: 2026, yearLabel: '当代', volcanoId: '211060', title: '永不熄灭的灯火', subtitle: '意大利 · 西西里岛', narrative: '埃特纳是欧洲最活跃的火山，几乎持续不断的strombolian活动让它被称作“地中海的灯塔”。夜间熔岩与山脚城市灯火同框，是行星上最独特的景观之一。', vei: 2, lens: 'orbit', camera: 1.72, eruption: true, kind: 'live' },
+  { id: 'live-etna', year: 2026, yearLabel: '当代', volcanoId: '211060', title: '永不熄灭的灯火', subtitle: '意大利 · 西西里岛', narrative: '埃特纳是欧洲最活跃的火山，几乎持续不断的斯特龙博利式喷发让它成为欧洲最活跃的火山之一。夜间熔岩与山脚城市灯火同框，是行星上最独特的景观之一。', vei: 2, lens: 'orbit', camera: 1.72, eruption: true, kind: 'live' },
   { id: 'live-stromboli', year: 2026, yearLabel: '当代', volcanoId: '211040', title: '斯特龙博利式喷发的原型', subtitle: '意大利 · 埃奥利群岛', narrative: '斯特龙博利以每隔数分钟一次的温和爆发定义了“strombolian”这一术语。它像地球的心跳，两千多年来持续向夜空抛射炽热火山弹。', vei: 2, lens: 'magma', camera: 1.58, eruption: true, kind: 'live' },
   { id: 'live-nyiragongo', year: 2026, yearLabel: '当代', volcanoId: '223030', title: '熔岩湖的心跳', subtitle: '刚果（金） · 东非裂谷', narrative: '尼拉贡戈拥有一个巨大而活跃的熔岩湖，低黏度熔岩在火山口内翻涌。它位于人口稠密城市旁，是东非裂谷最危险的火山之一。', vei: 3, lens: 'magma', camera: 1.6, eruption: true, kind: 'live' },
   { id: 'live-kilauea', year: 2026, yearLabel: '当代', volcanoId: '332010', title: '夏威夷的造岛之手', subtitle: '美国 · 夏威夷群岛', narrative: '基拉韦厄的熔岩不断流入海洋，把岛屿向大海延伸。 hotspots 之上，地球内部的热流正以最温和的方式塑造新的陆地。', vei: 2, lens: 'relief', camera: 1.7, eruption: true, kind: 'live' },

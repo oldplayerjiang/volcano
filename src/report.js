@@ -153,7 +153,9 @@ export function renderReport(passport, list, { title = '火脉观测报告', sub
     ctx.strokeStyle = 'rgba(255,140,70,0.5)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(x, y, 180, 40, 8);
+    // Safari 16.4 以下无 roundRect，退化为普通矩形，避免整个报告生成失败
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, 180, 40, 8);
+    else ctx.rect(x, y, 180, 40);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffd3a0';

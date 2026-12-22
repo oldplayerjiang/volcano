@@ -1697,9 +1697,9 @@ body.intro-playing .brand-text p {
 
 .timeline-event {
   position: absolute;
-  top: 0;
-  width: 16px;
-  height: 16px;
+  top: 4px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1834,19 +1834,31 @@ body.intro-playing .brand-text p {
 }
 
 .tour-dot {
-  width: 7px;
-  height: 7px;
+  position: relative;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tour-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.24);
-  cursor: pointer;
+  transform: translate(-50%, -50%);
   transition: transform 0.18s, background 0.18s;
 }
 
-.tour-dot.is-active {
+.tour-dot.is-active::after {
   background: var(--accent);
-  transform: scale(1.35);
+  transform: translate(-50%, -50%) scale(1.35);
   box-shadow: 0 0 10px rgba(255, 106, 61, 0.65);
 }
 
