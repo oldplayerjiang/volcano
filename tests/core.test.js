@@ -9,6 +9,7 @@ import { ARCHIVES, MYSTERIES, getArchive, getDailyMystery } from '../src/narrati
 import { TRIVIA, getDailyTrivia, getRandomTrivia } from '../src/trivia.js';
 import { activityScore, formatDistance, regionPulse, similarVolcanoes } from '../src/metrics.js';
 import { GAME_CONFIG, BEST_KEY, circleRectHit, createGameState, difficultyAt, loadBest, saveBest, stepGame } from '../src/game.js';
+import { CHRONICLE_EVENTS, Chronicle } from '../src/chronicle.js';
 
 describe('坐标工具', () => {
   it('同一点距离为零', () => {
@@ -185,6 +186,83 @@ describe('火山数据完整性', () => {
       expect(v.lo).toBeLessThanOrEqual(180);
       expect(v.zh || v.n).toBeTruthy();
     }
+  });
+});
+
+
+describe('行星编年史 · 时间机器', () => {
+  const events = [
+    { id: 'a', year: 100, yearLabel: '公元 100 年', volcanoId: 'v1', title: 'A', lens: 'orbit', eruption: true, vei: 5, kind: 'history' },
+    { id: 'b', year: 200, yearLabel: '公元 200 年', volcanoId: 'v2', title: 'B', lens: 'magma', eruption: true, vei: 6, kind: 'history' },
+    { id: 'c', year: 300, yearLabel: '公元 300 年', volcanoId: 'v3', title: 'C', lens: 'relief', eruption: false, kind: 'live' }
+  ];
+
+  it('事件年表按年份升序且含当代节点', () => {
+    const years = CHRONICLE_EVENTS.map((e) => e.year);
+    for (let i = 1; i < years.length; i += 1) expect(years[i]).toBeGreaterThanOrEqual(years[i - 1]);
+    expect(CHRONICLE_EVENTS.some((e) => e.kind === 'live')).toBe(true);
+    expect(CHRONICLE_EVENTS.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('go 发出事件编排指令并限制索引范围', () => {
+    const seen = [];
+    const c = new Chronicle({ events, onEvent: (e) => seen.push(e) });
+    c.go(1);
+    expect(c.current.id).toBe("b");
+    expect(seen.some((e) => e.type === "event" && e.event.id === "b")).toBe(true);
+    c.go(99);
+    expect(c.index).toBe(2);
+    c.go(-5);
+    expect(c.index).toBe(0);
+  });
+
+  it('播放/暂停/速度状态机', () => {
+    const seen = [];
+    const c = new Chronicle({ events, onEvent: (e) => seen.push(e) });
+    c.start(0);
+    expect(c.playing).toBe(true);
+    expect(seen.some((e) => e.type === "play")).toBe(true);
+    c.pause();
+    expect(c.playing).toBe(false);
+    c.setSpeed(9);
+    expect(c.speed).toBe(4);
+    c.setSpeed(0);
+    expect(c.speed).toBe(0.25);
+  });
+
+  it('tick 到时自动切换事件', () => {
+    let switched = false;
+    const c = new Chronicle({ events, onEvent: () => {} });
+    c.start(0);
+    let changed = false;
+    for (let i = 0; i < 60 && !changed; i += 1) changed = c.tick(0.1);
+    expect(changed).toBe(true);
+    expect(c.index).toBe(1);
+  });
+
+  it('暂停时 tick 不推进', () => {
+    const c = new Chronicle({ events, onEvent: () => {} });
+    c.start(0);
+    c.pause();
+    expect(c.tick(100)).toBe(false);
+    expect(c.index).toBe(0);
+  });
+
+  it('next 到末尾自动暂停', () => {
+    const c = new Chronicle({ events, onEvent: () => {} });
+    c.start(2);
+    const r = c.next();
+    expect(r).toBe(null);
+    expect(c.playing).toBe(false);
+  });
+
+  it('progress 在 0..1 之间', () => {
+    const c = new Chronicle({ events, onEvent: () => {} });
+    expect(c.progress).toBe(0);
+    c.start(0);
+    for (let i = 0; i < 26; i += 1) c.tick(0.1);
+    expect(c.progress).toBeGreaterThan(0.4);
+    expect(c.progress).toBeLessThan(0.6);
   });
 });
 

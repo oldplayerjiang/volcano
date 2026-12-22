@@ -9,6 +9,7 @@ import { setupTerrain } from './terrain.js';
 import { TOUR_CHAPTERS } from './stories.js';
 import { EruptionSimulator } from './geophysics.js';
 import { createAmbientAudio } from './audio.js';
+import { Chronicle, CHRONICLE_EVENTS } from './chronicle.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -175,6 +176,7 @@ async function start() {
   const indexById = new Map(list.map((v, i) => [v.id, i]));
   let tour = null;
   let scrollStory = null;
+  let chronicle = null;
   let presenting = false;
   let compareArcActive = false;
   let effects = null;
@@ -519,6 +521,23 @@ async function start() {
         ui.showToast('熔岩逃生结束 · 得分 <b>' + ev.score + '</b> · 最高 <b>' + ev.best + '</b>');
       }
     },
+    onChronicleAction: (cmd) => {
+      if (!chronicle) return;
+      if (cmd.type === 'open') { ui.openChronicle(CHRONICLE_EVENTS); return; }
+      if (cmd.type === 'close') {
+        chronicle.stop();
+        effects?.setAsh(false);
+        layer.setHighlightYear(null);
+        ui.closeChronicle();
+        writeHash({ chronicle: null });
+        return;
+      }
+      if (cmd.type === 'toggle') chronicle.toggle();
+      else if (cmd.type === 'prev') chronicle.prev();
+      else if (cmd.type === 'next') chronicle.next();
+      else if (cmd.type === 'seek') chronicle.go(cmd.index);
+      else if (cmd.type === 'speed') chronicle.setSpeed(cmd.speed);
+    },
     getCommands: () => [
       {
         label: '切换至「黑曜地幔透视」星球透镜 (Magma X-Ray)',
@@ -586,6 +605,12 @@ async function start() {
         desc: '驾驶观测车躲避火山弹、接住科考样本，挑战连击与最高分',
         keywords: 'game lava run 小游戏 逃生 街机 躲避',
         run: () => ui.openGame()
+      },
+      {
+        label: '开启行星编年史时间机器',
+        desc: '穿越万年喷发现场，自动巡航镜头、透镜、声景与旁白',
+        keywords: 'chronicle time machine history 编年史 时间机器 历史 纪录片',
+        run: () => ui.openChronicle(CHRONICLE_EVENTS)
       },
       {
         label: '打开我的火山探索护照',
@@ -672,16 +697,34 @@ async function start() {
   gridBtn?.addEventListener('click', toggleGrid);
 
   const sunRange = document.getElementById('sun-range');
+  let sunCruising = false;
+  let sunCruiseDeg = Number(sunRange?.value) || 45;
   sunRange?.addEventListener('input', () => {
-    globe.setSunLongitude(Number(sunRange.value));
+    if (sunCruising) stopSunCruise();
+    sunCruiseDeg = Number(sunRange.value);
+    globe.setSunLongitude(sunCruiseDeg);
   });
   sunRange?.addEventListener('dblclick', () => {
+    stopSunCruise();
     globe.setSunLongitude(null);
+  });
+  function stopSunCruise() {
+    sunCruising = false;
+    const btn = document.getElementById('sun-cruise');
+    if (btn) { btn.classList.remove('is-on'); btn.setAttribute('aria-pressed', 'false'); }
+  }
+  document.getElementById('sun-cruise')?.addEventListener('click', () => {
+    sunCruising = !sunCruising;
+    if (sunCruising) sunCruiseDeg = Number(sunRange?.value) || 45;
+    const btn = document.getElementById('sun-cruise');
+    btn.classList.toggle('is-on', sunCruising);
+    btn.setAttribute('aria-pressed', String(sunCruising));
   });
 
   resetBtn?.addEventListener('click', () => {
     tour?.exit();
     stopSimulation();
+    stopSunCruise();
     clearCompareArc();
     document.querySelectorAll('[data-hotspot]').forEach((b) => b.classList.remove('is-active'));
     select(null);
@@ -863,6 +906,37 @@ async function start() {
     }
   };
 
+  // ---------- 行星编年史 · 时间机器 ----------
+  chronicle = new Chronicle({
+    events: CHRONICLE_EVENTS,
+    onEvent: (cmd) => {
+      if (cmd.type === "event") {
+        const ev = cmd.event;
+        // 与其它叙事互斥
+        if (tour?.active) tour.exit();
+        if (scrollStory?.active) scrollStory.exit();
+        stopTimeline();
+        const volcano = list.find((v) => v.id === ev.volcanoId);
+        if (volcano) {
+          select(volcano, { detailView: "overview", distance: ev.camera || 1.66 });
+          layer.setHighlightYear(ev.year, indexById.get(volcano.id));
+          if (ev.eruption) {
+            effects?.setAsh(true);
+            effects?.burstAt(volcano.la, volcano.lo, ev.vei >= 6 ? 0xff5a2a : 0xffb46b);
+            ambient.playEruption(Math.max(3, Math.min(8, ev.vei || 5)));
+          }
+        }
+        globe.setPlanetLens(ev.lens || "orbit");
+        if (ev.kind === "live") setVisualStyle("spikes");
+        ui.renderChronicleEvent(ev, cmd.index);
+        writeHash({ v: ev.volcanoId, story: null, chronicle: ev.id });
+      } else if (cmd.type === "play" || cmd.type === "pause" || cmd.type === "stop") {
+        ui.updateChronicleProgress(chronicle?.progress || 0, Boolean(cmd.type === "play"));
+      } else if (cmd.type === "speed") {
+        ui.updateChronicleSpeed(cmd.speed);
+      }
+    }
+  });
   ui.renderScrollStory(TOUR_CHAPTERS, {});
   ui.renderFeaturedStories(TOUR_CHAPTERS);
   scrollStory = new ScrollStory({
@@ -886,6 +960,15 @@ async function start() {
     const dt = Math.min(clock.getDelta(), 0.1);
     elapsed += dt;
     if (globe.autoDegrade(dt)) syncCinema();
+    if (chronicle?.playing) {
+      chronicle.tick(dt);
+      ui.updateChronicleProgress(chronicle.progress, chronicle.playing);
+    }
+    if (sunCruising && sunRange) {
+      sunCruiseDeg = (sunCruiseDeg + dt * 9) % 360;
+      sunRange.value = String(Math.round(sunCruiseDeg));
+      globe.setSunLongitude(sunCruiseDeg);
+    }
     if (timelinePending) {
       timelinePending = false;
       setTimelineYear(Number(timelineRange.value));

@@ -30,6 +30,7 @@ import { TIMELINE_EVENTS, getVolcanoStory } from './stories.js';
 import { VEI_SPECS, getWindBelt, buildTectonicSvg } from './geophysics.js';
 import { buildScaleSkylineSvg } from './skyline.js';
 import { LavaRunGame } from './game.js';
+import { renderReport, downloadReport } from './report.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -114,6 +115,7 @@ export class UI {
     getCommands,
     getAudio,
     onGameEvent,
+    onChronicleAction,
     meta
   }) {
     this.list = list;
@@ -148,6 +150,7 @@ export class UI {
     this.getCommands = getCommands || (() => []);
     this.getAudio = getAudio || (() => null);
     this.onGameEvent = onGameEvent || null;
+    this.onChronicleAction = onChronicleAction || (() => {});
     this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
     this.loadDetails = loadDetails || (() => Promise.resolve({}));
@@ -249,7 +252,20 @@ export class UI {
       gameKicker: document.getElementById('game-overlay-kicker'),
       gameOverlayTitle: document.getElementById('game-overlay-title'),
       gameOverlayDesc: document.getElementById('game-overlay-desc'),
-      gameStart: document.getElementById('game-start')
+      gameStart: document.getElementById('game-start'),
+      chronicleModal: document.getElementById('chronicle-modal'),
+      chronicleTimeline: document.getElementById('chronicle-timeline'),
+      chronicleYear: document.getElementById('chronicle-year'),
+      chronicleKind: document.getElementById('chronicle-kind'),
+      chronicleTitle: document.getElementById('chronicle-title'),
+      chronicleSub: document.getElementById('chronicle-sub'),
+      chronicleNarrative: document.getElementById('chronicle-narrative'),
+      chronicleVolcano: document.getElementById('chronicle-volcano'),
+      chronicleVei: document.getElementById('chronicle-vei'),
+      chronicleCaption: document.getElementById('chronicle-caption'),
+      chronicleProgressBar: document.getElementById('chronicle-progress-bar'),
+      chronicleCounter: document.getElementById('chronicle-counter'),
+      chroniclePlay: document.getElementById('chronicle-play')
     };
 
     this.game = new LavaRunGame({
@@ -578,9 +594,29 @@ export class UI {
     document.getElementById('btn-quiz')?.addEventListener('click', () => this.openQuiz());
     document.getElementById('btn-game')?.addEventListener('click', () => this.openGame());
     document.getElementById('game-close')?.addEventListener('click', () => this.closeGame());
+    document.getElementById('btn-chronicle')?.addEventListener('click', () => this.onChronicleAction({ type: 'open' }));
+    document.getElementById('chronicle-close')?.addEventListener('click', () => this.onChronicleAction({ type: 'close' }));
+    document.getElementById('chronicle-prev')?.addEventListener('click', () => this.onChronicleAction({ type: 'prev' }));
+    document.getElementById('chronicle-next')?.addEventListener('click', () => this.onChronicleAction({ type: 'next' }));
+    document.getElementById('chronicle-play')?.addEventListener('click', () => this.onChronicleAction({ type: 'toggle' }));
+    this.el.chronicleTimeline?.addEventListener('click', (e) => {
+      const node = e.target.closest('[data-chronicle-index]');
+      if (node) this.onChronicleAction({ type: 'seek', index: Number(node.dataset.chronicleIndex) });
+    });
+    document.querySelectorAll('[data-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => this.onChronicleAction({ type: 'speed', speed: Number(btn.dataset.speed) }));
+    });
     this.el.gameStart?.addEventListener('click', () => this.game?.start());
     this.el.gameOverlay?.addEventListener('click', (e) => { if (e.target === this.el.gameOverlay) this.game?.start(); });
     document.getElementById('btn-passport')?.addEventListener('click', () => this.openPassport());
+    document.getElementById('btn-report')?.addEventListener('click', () => {
+      const canvas = renderReport(this.passport, this.list);
+      if (canvas && downloadReport(canvas)) {
+        this.showToast('火脉观测报告已生成 · 图片已开始下载');
+      } else {
+        this.showToast('报告生成失败，请稍后重试');
+      }
+    });
     document.getElementById('btn-glossary')?.addEventListener('click', () => this.openGlossary());
     document.getElementById('btn-insights').addEventListener('click', () => this.openDataModal());
     document.getElementById('data-close').addEventListener('click', () => this._closeModal(el.dataModal));
@@ -695,6 +731,7 @@ export class UI {
         const terrainModal = document.getElementById('terrain-modal');
         if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
         else if (el.gameModal && !el.gameModal.hidden) this.closeGame();
+        else if (el.chronicleModal && !el.chronicleModal.hidden) this.onChronicleAction({ type: 'close' });
         else if (terrainModal && !terrainModal.hidden) this.onTerrainClose?.();
         else if (el.tourCard && !el.tourCard.hidden) this.onTourClose?.();
         else if (el.archiveModal && !el.archiveModal.hidden) this._closeModal(el.archiveModal);
@@ -727,7 +764,9 @@ export class UI {
           ? el.cmdModal.querySelector('.cmd-dialog')
           : el.gameModal && !el.gameModal.hidden
             ? el.gameModal.querySelector('.game-dialog')
-            : !el.modal.hidden
+            : el.chronicleModal && !el.chronicleModal.hidden
+              ? el.chronicleModal.querySelector('.chronicle-dialog')
+              : !el.modal.hidden
             ? el.modal
             : el.archiveModal && !el.archiveModal.hidden
               ? el.archiveModal.querySelector('.data-dialog')
@@ -1627,6 +1666,73 @@ export class UI {
       this._renderPassport();
       this.showToast('火山探索护照已重置');
     }
+  }
+
+  /* ---------- 行星编年史 · 时间机器 ---------- */
+
+  openChronicle(events) {
+    const el = this.el;
+    if (!el.chronicleModal) return;
+    if (el.cmdModal && !el.cmdModal.hidden) this.closeCommandPalette();
+    if (el.gameModal && !el.gameModal.hidden) this.closeGame();
+    this._trackModalFocus(el.chronicleModal);
+    el.chronicleModal.hidden = false;
+    this._chronicleEvents = events || [];
+    // 初始渲染第一个事件的内容，避免详情卡空白；不启动播放
+    if (events && events.length) this.renderChronicleEvent(events[0], 0);
+    else this.renderChronicleTimeline([], -1);
+    this.el.chroniclePlay?.focus();
+  }
+
+  closeChronicle() {
+    const el = this.el;
+    if (!el.chronicleModal || el.chronicleModal.hidden) return;
+    this._closeModal(el.chronicleModal);
+  }
+
+  renderChronicleTimeline(events, activeIndex) {
+    const el = this.el.chronicleTimeline;
+    if (!el) return;
+    this._chronicleEvents = events;
+    el.innerHTML = events.map((ev, i) => {
+      const on = i === activeIndex;
+      const done = i < activeIndex;
+      return "<button type=\"button\" class=\"chronicle-node" + (on ? " is-active" : "") + (done ? " is-done" : "") + "\" data-chronicle-index=\"" + i + "\" role=\"tab\" aria-selected=\"" + (on ? "true" : "false") + "\" title=\"" + this._escAttr(ev.title) + "\"><span class=\"chronicle-node-year\">" + this._escAttr(ev.yearLabel) + "</span><span class=\"chronicle-node-dot\"></span></button>";
+    }).join("");
+    const active = el.querySelector(".is-active");
+    if (active) active.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }
+
+  _escAttr(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]); }
+
+  renderChronicleEvent(evt, index) {
+    const el = this.el;
+    if (!evt) return;
+    if (el.chronicleYear) el.chronicleYear.textContent = evt.yearLabel || String(evt.year);
+    if (el.chronicleKind) el.chronicleKind.textContent = evt.kind === "live" ? "当代观测" : "历史时刻";
+    if (el.chronicleTitle) el.chronicleTitle.textContent = evt.title || "";
+    if (el.chronicleSub) el.chronicleSub.textContent = evt.subtitle || "";
+    if (el.chronicleNarrative) el.chronicleNarrative.textContent = evt.narrative || "";
+    const v = (this._chronicleEvents && this.list.find((x) => x.id === evt.volcanoId));
+    if (el.chronicleVolcano) el.chronicleVolcano.textContent = v ? (v.zh || v.n) : "—";
+    if (el.chronicleVei) el.chronicleVei.textContent = evt.vei ? "VEI " + evt.vei : "";
+    if (el.chronicleCaption) el.chronicleCaption.textContent = evt.kind === "live" ? "正在观测 · " + (evt.yearLabel || "当代") : "时间定位 · " + (evt.yearLabel || evt.year);
+    if (el.chronicleCounter) el.chronicleCounter.textContent = (index + 1) + " / " + (this._chronicleEvents?.length || 1);
+    this.renderChronicleTimeline(this._chronicleEvents || [], index);
+  }
+
+  updateChronicleProgress(progress, playing) {
+    if (this.el.chronicleProgressBar) this.el.chronicleProgressBar.style.width = Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%";
+    if (this.el.chroniclePlay) {
+      this.el.chroniclePlay.textContent = playing ? "❚❚" : "▶";
+      this.el.chroniclePlay.setAttribute("aria-label", playing ? "暂停编年史" : "播放编年史");
+    }
+  }
+
+  updateChronicleSpeed(speed) {
+    document.querySelectorAll("[data-speed]").forEach((btn) => {
+      btn.classList.toggle("is-active", Number(btn.dataset.speed) === Number(speed));
+    });
   }
 
   /* ---------- 熔岩逃生小游戏 ---------- */

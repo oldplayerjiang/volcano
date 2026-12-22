@@ -76,6 +76,7 @@
           </button>
           <button id="btn-quiz" class="btn btn-ghost" type="button" title="火山侦探线索推理挑战">侦探</button>
           <button id="btn-game" class="btn btn-ghost" type="button" title="熔岩逃生：躲避火山弹、收集科考样本的街机小游戏">逃生</button>
+          <button id="btn-chronicle" class="btn btn-ghost" type="button" title="行星编年史：穿越万年喷发现场的电影化时间机器">编年史</button>
           <button id="btn-passport" class="btn btn-ghost btn-passport-pill" type="button" title="我的探索足迹与成就徽章">
             <span>护照</span>
             <em id="passport-lvl-badge">Lv.1</em>
@@ -267,6 +268,7 @@
                 <span>晨昏线太阳经度</span>
                 <input type="range" id="sun-range" min="0" max="360" value="45" step="1" aria-label="太阳照射经度" />
               </label>
+              <button class="chip sun-cruise" id="sun-cruise" type="button" aria-pressed="false" title="让晨昏线自动环绕地球，点亮夜灯与大气染色">◐ 昼夜巡航</button>
               <div class="studio-toggles">
                 <button class="chip is-on" id="toggle-rotate" type="button" aria-pressed="true">自动自转</button>
                 <button class="chip" id="toggle-hd" type="button" aria-pressed="false">8K 地表</button>
@@ -385,7 +387,10 @@
               <h2>我的火山探索护照</h2>
               <p>每一次飞越与推理都会镌刻足迹，逐步点亮七枚行星探索徽章</p>
             </div>
-            <button class="icon-btn" id="passport-close" type="button" aria-label="关闭">×</button>
+            <div class="passport-head-actions">
+              <button class="btn btn-primary" id="btn-report" type="button" title="把探索足迹生成可分享的海报图片">生成报告</button>
+              <button class="icon-btn" id="passport-close" type="button" aria-label="关闭">×</button>
+            </div>
           </header>
           <div class="data-body" id="passport-body"></div>
         </div>
@@ -436,6 +441,51 @@
         </div>
       </div>
 
+      <div class="data-modal chronicle-modal" id="chronicle-modal" hidden>
+        <div class="data-dialog chronicle-dialog" role="dialog" aria-modal="true" aria-label="行星编年史时间机器">
+          <header class="data-head">
+            <div>
+              <span class="data-badge">DEEP TIME · 行星编年史</span>
+              <h2>穿越万年喷发现场</h2>
+              <p>从公元 79 年的庞贝到今天的熔岩湖，时间机器将逐站重现地球的标志性喷发</p>
+            </div>
+            <button class="icon-btn" id="chronicle-close" type="button" aria-label="关闭">×</button>
+          </header>
+          <div class="chronicle-body">
+            <div class="chronicle-timeline" id="chronicle-timeline" role="tablist" aria-label="历史事件时间轴"></div>
+            <div class="chronicle-main">
+              <div class="chronicle-card" id="chronicle-card">
+                <div class="chronicle-card-head">
+                  <span class="chronicle-year" id="chronicle-year">公元 79 年</span>
+                  <span class="chronicle-kind" id="chronicle-kind">历史时刻</span>
+                </div>
+                <h3 id="chronicle-title">被火山灰凝固的城市</h3>
+                <p class="chronicle-sub" id="chronicle-sub">意大利 · 那不勒斯湾</p>
+                <p class="chronicle-narrative" id="chronicle-narrative"></p>
+                <div class="chronicle-meta">
+                  <span id="chronicle-volcano">—</span>
+                  <span id="chronicle-vei" class="chronicle-vei">—</span>
+                </div>
+              </div>
+              <div class="chronicle-stage">
+                <div class="chronicle-subtitle" id="chronicle-caption" aria-live="polite">选择事件，开启时间机器</div>
+                <div class="chronicle-progress"><span id="chronicle-progress-bar"></span></div>
+                <div class="chronicle-controls">
+                  <button type="button" id="chronicle-prev" class="chronicle-btn" aria-label="上一事件">⏮</button>
+                  <button type="button" id="chronicle-play" class="chronicle-btn chronicle-play" aria-label="播放编年史">▶</button>
+                  <button type="button" id="chronicle-next" class="chronicle-btn" aria-label="下一事件">⏭</button>
+                  <div class="chronicle-speed" role="group" aria-label="播放速度">
+                    <button type="button" data-speed="0.5">0.5×</button>
+                    <button type="button" data-speed="1" class="is-active">1×</button>
+                    <button type="button" data-speed="2">2×</button>
+                  </div>
+                  <span class="chronicle-counter" id="chronicle-counter">1 / 11</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <aside class="tour-card" id="tour-card" hidden aria-live="polite" aria-label="故事导览">
         <header class="tour-head">
           <div>

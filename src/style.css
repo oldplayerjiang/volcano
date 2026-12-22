@@ -4643,3 +4643,48 @@ body.is-presenting .orbital-telemetry {
   .game-stage { margin: 8px; }
   .game-overlay-card h3 { font-size: 21px; }
 }
+
+/* ============================================================
+ * 行星编年史 · 时间机器 / 昼夜巡航 / 观测报告
+ * ============================================================ */
+.chronicle-dialog { width: min(1000px, 100%); }
+.chronicle-body { padding: 18px 24px 24px; }
+.chronicle-timeline { display: flex; gap: 4px; overflow-x: auto; padding: 6px 2px 14px; scrollbar-width: thin; }
+.chronicle-node { flex: none; display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 92px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--muted); cursor: pointer; transition: background .2s, border-color .2s, color .2s; }
+.chronicle-node:hover { background: rgba(255,255,255,.04); color: var(--text); }
+.chronicle-node-year { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chronicle-node-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--border-bright); box-shadow: 0 0 0 3px rgba(255,255,255,.03); transition: background .2s, box-shadow .2s; }
+.chronicle-node.is-done .chronicle-node-dot { background: #ff9a5c; }
+.chronicle-node.is-active { border-color: rgba(255,140,70,.5); background: rgba(255,106,61,.1); color: var(--text); }
+.chronicle-node.is-active .chronicle-node-dot { background: #ff6a3d; box-shadow: 0 0 12px rgba(255,106,61,.8); }
+.chronicle-main { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; }
+.chronicle-card { padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(150deg, rgba(255,106,61,.07), rgba(10,16,28,.5)); }
+.chronicle-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.chronicle-year { font-family: var(--font-display); font-size: 30px; color: #ffb076; letter-spacing: .02em; }
+.chronicle-kind { font-size: 10px; letter-spacing: .16em; color: var(--muted); padding: 4px 9px; border: 1px solid var(--border); border-radius: 999px; }
+.chronicle-card h3 { margin: 0 0 4px; font-size: 22px; font-family: var(--font-display); color: var(--text); }
+.chronicle-sub { margin: 0 0 14px; font-size: 12px; color: var(--accent-2); }
+.chronicle-narrative { margin: 0; font-size: 13.5px; line-height: 1.9; color: #cbd5e6; min-height: 150px; }
+.chronicle-meta { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.chronicle-meta span { font-size: 11px; color: var(--muted); padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.chronicle-vei { color: #ff9a5c !important; border-color: rgba(255,140,70,.4) !important; }
+.chronicle-stage { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: radial-gradient(circle at 50% 30%, rgba(30,20,30,.6), rgba(6,10,18,.7)); }
+.chronicle-subtitle { font-family: var(--font-display); font-size: 18px; color: #ffd3a0; text-align: center; min-height: 52px; line-height: 1.6; }
+.chronicle-progress { height: 4px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.chronicle-progress span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ff6a3d, #ffd3a0); transition: width .12s linear; }
+.chronicle-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.chronicle-btn { min-width: 42px; height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,.03); color: var(--text); font-size: 15px; cursor: pointer; transition: background .2s, border-color .2s; }
+.chronicle-btn:hover { background: rgba(255,106,61,.12); border-color: rgba(255,140,70,.5); }
+.chronicle-play { background: linear-gradient(135deg, #ff6a3d, #ff9359); color: #1a0d08; border: none; font-weight: 700; min-width: 54px; }
+.chronicle-speed { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; }
+.chronicle-speed button { padding: 4px 8px; border: none; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+.chronicle-speed button.is-active { background: rgba(255,140,70,.18); color: #ffd3a0; }
+.chronicle-counter { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.sun-cruise { margin-top: 8px; width: 100%; }
+.sun-cruise.is-on { color: #ffd3a0; border-color: rgba(255,140,70,.5); background: rgba(255,106,61,.14); }
+.passport-head-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+@media (max-width: 720px) {
+  .chronicle-main { grid-template-columns: 1fr; }
+  .chronicle-body { padding: 14px; }
+  .chronicle-narrative { min-height: 100px; }
+}
