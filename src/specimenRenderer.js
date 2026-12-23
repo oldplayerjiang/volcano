@@ -14,7 +14,8 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 
 const BASE = import.meta.env.BASE_URL;
 const TEX = `${BASE}models/specimens/textures/`;
-const GLB = `${BASE}models/specimens/erta-ale.glb`;
+const GLB_FULL = `${BASE}models/specimens/erta-ale-full.glb`;
+const GLB_CUT = `${BASE}models/specimens/erta-ale.glb`;
 
 const FILM_SHADER = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uResolution: { value: new THREE.Vector2(1280,720) } },
@@ -164,38 +165,41 @@ function injectAO(mat, brighten = false) {
   mat.customProgramCacheKey = () => brighten ? "volcano-surface-ao-v2" : "volcano-ao-v2";
 }
 
-function buildEnvironment(scene, tex) {
+function buildEnvironment(scene, tex, groundY) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(42,48,32), new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.clone(SKY_SHADER.uniforms),
     vertexShader: SKY_SHADER.vertexShader, fragmentShader: SKY_SHADER.fragmentShader,
     side: THREE.BackSide, depthWrite: false, fog: false
   }));
   scene.add(sky);
-  scene.fog = new THREE.FogExp2(0x5b4a49, 0.075);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(16,96), new THREE.MeshStandardMaterial({
-    map: tex.saltAlbedo, normalMap: tex.saltNormal, normalScale: new THREE.Vector2(0.8,0.8),
-    roughness: 0.96, color: 0xc8ad91
+  scene.fog = new THREE.FogExp2(0x6b574f, 0.11);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(24,96), new THREE.MeshStandardMaterial({
+    map: tex.saltAlbedo, normalMap: tex.saltNormal, normalScale: new THREE.Vector2(0.45,0.45),
+    roughness: 0.98, color: 0x9a8068
   }));
-  ground.rotation.x = -Math.PI/2; ground.position.y = -0.61; ground.receiveShadow = true;
+  ground.rotation.x = -Math.PI/2; ground.position.y = groundY; ground.receiveShadow = true;
   scene.add(ground);
   const rv=[], ri=[], segs=96;
   for (let i=0;i<=segs;i++) {
-    const a=i*Math.PI*2/segs, r=9.5;
-    const h=-0.58+0.34+0.22*Math.sin(a*3+0.5)+0.14*Math.sin(a*7-1.2)+0.08*Math.cos(a*13);
-    rv.push(r*Math.cos(a),-0.61,r*Math.sin(a), r*Math.cos(a),h,r*Math.sin(a));
+    const a=i*Math.PI*2/segs, r=12.0;
+    const h=groundY+0.45+0.28*Math.sin(a*3+0.5)+0.18*Math.sin(a*7-1.2)+0.10*Math.cos(a*13);
+    rv.push(r*Math.cos(a),groundY,r*Math.sin(a), r*Math.cos(a),h,r*Math.sin(a));
   }
   for (let i=0;i<segs;i++){ const a=i*2; ri.push(a,a+1,a+3, a,a+3,a+2); }
   const rg=new THREE.BufferGeometry();
   rg.setAttribute("position", new THREE.Float32BufferAttribute(rv,3));
   rg.setIndex(ri); rg.computeVertexNormals();
-  scene.add(new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color:0x6b5852, roughness:1, side:THREE.DoubleSide })));
+  const ridge=new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color:0x5b4944, roughness:1, side:THREE.DoubleSide }));
+  scene.add(ridge);
+  return { ground, ridge };
 }
 
 function buildScree(scene, tex) {
-  const N=2600, geo=new THREE.DodecahedronGeometry(1,0);
+  const N=1900, geo=new THREE.DodecahedronGeometry(1,0);
   const mat=new THREE.MeshStandardMaterial({ map:tex.basaltAlbedo, normalMap:tex.basaltNormal,
-    normalScale:new THREE.Vector2(0.7,0.7), roughness:0.92, color:0x8a827c });
-  const mesh=new THREE.InstancedMesh(geo,mat,N); mesh.castShadow=true; mesh.receiveShadow=true;
+    normalScale:new THREE.Vector2(0.5,0.5), roughness:0.94, color:0x7b746e });
+  const full=new THREE.InstancedMesh(geo,mat,N), cut=new THREE.InstancedMesh(geo,mat,N);
+  full.castShadow=cut.castShadow=true; full.receiveShadow=cut.receiveShadow=true;
   const dummy=new THREE.Object3D(), color=new THREE.Color();
   let seed=221080; const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const h=(x,z)=>{
@@ -205,21 +209,26 @@ function buildScree(scene, tex) {
     y=y*(1-(1-smooth(0.78,1.02,dSum))*0.86);
     return 0.005+Math.max(0,y)*(1-smooth(0.90,1.0,u));
   };
-  let k=0;
-  for (let i=0;i<N*4 && k<N;i++) {
+  let kf=0, kc=0;
+  for (let i=0;i<N*5 && (kf<N||kc<N);i++) {
     const bx=rand()*2-1, by=rand()*2-1, u=Math.hypot(bx,by);
     if (u<0.10||u>0.96) continue;
-    const th=Math.atan2(by,bx); if (th>0.558&&th<1.780) continue;
-    const s=0.0025+Math.pow(rand(),2.4)*0.011;
+    const th=Math.atan2(by,bx), inCut=th>0.558&&th<1.780;
+    const s=0.0012+Math.pow(rand(),3.0)*0.0052;
     dummy.position.set(bx,h(bx,by)+s*0.35,-by);
     dummy.rotation.set(rand()*Math.PI,rand()*Math.PI,rand()*Math.PI);
     dummy.scale.set(s*(0.7+rand()*0.9),s*(0.35+rand()*0.55),s*(0.7+rand()*0.9));
-    dummy.updateMatrix(); mesh.setMatrixAt(k,dummy.matrix);
-    const t=0.42+rand()*0.38; color.setRGB(t*1.05,t*0.94,t*0.88); mesh.setColorAt(k,color); k++;
+    dummy.updateMatrix();
+    const t=0.40+rand()*0.36; color.setRGB(t*1.05,t*0.94,t*0.88);
+    if (kf<N) { full.setMatrixAt(kf,dummy.matrix); full.setColorAt(kf,color); kf++; }
+    if (kc<N && !inCut) { cut.setMatrixAt(kc,dummy.matrix); cut.setColorAt(kc,color); kc++; }
   }
-  mesh.count=k; mesh.instanceMatrix.needsUpdate=true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
-  scene.add(mesh);
+  full.count=kf; cut.count=kc;
+  full.instanceMatrix.needsUpdate=cut.instanceMatrix.needsUpdate=true;
+  if (full.instanceColor) full.instanceColor.needsUpdate=true;
+  if (cut.instanceColor) cut.instanceColor.needsUpdate=true;
+  scene.add(full,cut);
+  return { full, cut };
 }
 
 function buildSteam(scene) {
@@ -242,13 +251,15 @@ function buildSteam(scene) {
   return mat;
 }
 
-export async function createSpecimenRenderer(canvas) {
+export async function createSpecimenRenderer(canvas, mode = 'full') {
+  const isCut = mode === 'cut';
+  const GLB = isCut ? GLB_CUT : GLB_FULL;
   const loader=new THREE.TextureLoader();
   const [basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks] = await Promise.all([
     loadTex(loader,TEX+"basalt-albedo.png",14,true), loadTex(loader,TEX+"basalt-normal.png",28),
     loadTex(loader,TEX+"basalt-rough.png",14), loadTex(loader,TEX+"strata-albedo.png",1,true),
-    loadTex(loader,TEX+"strata-normal.png",1), loadTex(loader,TEX+"salt-albedo.png",3,true),
-    loadTex(loader,TEX+"salt-normal.png",3), loadTex(loader,TEX+"lava-photo.png",1,true),
+    loadTex(loader,TEX+"strata-normal.png",1), loadTex(loader,TEX+"salt-albedo.png",18,true),
+    loadTex(loader,TEX+"salt-normal.png",18), loadTex(loader,TEX+"lava-photo.png",1,true),
     loadTex(loader,TEX+"lava-cracks.png",1,true)
   ]);
   const tex={basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks};
@@ -266,7 +277,10 @@ export async function createSpecimenRenderer(canvas) {
   controls.minDistance=1.0; controls.maxDistance=5.0; controls.maxPolarAngle=Math.PI*0.49;
   controls.target.set(0,-0.04,0); controls.autoRotate=false; controls.autoRotateSpeed=0.45;
 
-  buildEnvironment(scene,tex); buildScree(scene,tex);
+  const env=buildEnvironment(scene,tex,isCut?-0.61:0.0);
+  const scree=buildScree(scene,tex);
+  (isCut?scree.cut:scree.full).visible=true;
+  (isCut?scree.full:scree.cut).visible=false;
   const steamMat=buildSteam(scene);
 
   scene.add(new THREE.HemisphereLight(0x9cb4dc,0x4a3326,0.95));
@@ -278,7 +292,7 @@ export async function createSpecimenRenderer(canvas) {
   sun.shadow.bias=-0.0006; sun.shadow.normalBias=0.008; scene.add(sun);
   const rim=new THREE.DirectionalLight(0x7896d8,0.55); rim.position.set(2.4,1.2,2.2); scene.add(rim);
   // 专门照亮 70° 剖口的柔光，保证 10 层地层清晰可读
-  const cutFill=new THREE.DirectionalLight(0xffe4c8,1.55); cutFill.position.set(0.75,0.55,-2.1); scene.add(cutFill);
+  const cutFill=new THREE.DirectionalLight(0xffe4c8,1.55); cutFill.position.set(0.75,0.55,-2.1); cutFill.visible=isCut; scene.add(cutFill);
   const lavaLight=new THREE.PointLight(0xff5a18,0.42,0.60,2); lavaLight.position.set(0.015,0.34,0.012); scene.add(lavaLight);
 
   const composer=new EffectComposer(renderer);
@@ -361,7 +375,10 @@ export async function createSpecimenRenderer(canvas) {
     controls.update(); composer.render();
   }
   resize(); window.addEventListener("resize",resize); render();
-  return { scene, camera, controls, renderer, model,
+  if (!isCut) camera.position.set(0.88,0.56,-1.72);
+  else camera.position.set(1.0,0.55,-2.05);
+  controls.update();
+  return { scene, camera, controls, renderer, model, mode,
     stop:()=>{ cancelAnimationFrame(raf); raf=0; },
     start:()=>{ if (!raf) render(); },
     setView:(p)=>{ camera.position.set(...p); controls.update(); } };

@@ -4854,14 +4854,14 @@ body.mode-observatory .portrait-card { display: none !important; }
 .model-modal { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: rgba(2, 5, 11, .82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .model-modal[hidden] { display: none; }
 .model-dialog { position: relative; width: min(1100px, 100%); height: min(760px, calc(100vh - 40px)); overflow: hidden; border: 1px solid rgba(255,255,255,.14); border-radius: 18px; background: radial-gradient(ellipse at 50% 42%, #121c2d 0%, #080c15 62%, #04060c 100%); box-shadow: 0 40px 120px rgba(0,0,0,.7); }
-#model-canvas, #specimen-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
-#model-canvas[hidden], #specimen-canvas[hidden] { display: none; }
-#model-canvas:active, #specimen-canvas:active { cursor: grabbing; }
+#model-canvas, #specimen-canvas, #specimen-cut-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+#model-canvas[hidden], #specimen-canvas[hidden], #specimen-cut-canvas[hidden] { display: none; }
+#model-canvas:active, #specimen-canvas:active, #specimen-cut-canvas:active { cursor: grabbing; }
 .model-overlay-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 24px 28px; pointer-events: none; background: linear-gradient(180deg, rgba(4,7,14,.78), transparent); }
 .model-overlay-top .icon-btn { pointer-events: auto; }
 .model-kicker { font-size: 9px; letter-spacing: .26em; color: #ff9a5c; }
 .model-overlay-top h2 { margin: 8px 0 2px; font-family: var(--font-display); font-size: clamp(24px, 3vw, 34px); font-weight: 600; color: #f5f7fb; }
-.model-overlay-top p { margin: 0; font-size: 11px; letter-spacing: .14em; color: #93a1b5; }
+.model-overlay-top p { margin: 0; font-size: 11px; letter-spacing: .14em; color: #dbe4f2; text-shadow: 0 1px 6px rgba(0,0,0,.65); }
 .model-overlay-bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; padding: 24px 28px; pointer-events: none; background: linear-gradient(0deg, rgba(4,7,14,.86), transparent); }
 .model-specs { display: flex; flex-wrap: wrap; gap: 8px; }
 .model-specs > div { padding: 8px 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 9px; background: rgba(12,18,30,.65); min-width: 96px; }
@@ -4876,7 +4876,10 @@ body.mode-observatory .portrait-card { display: none !important; }
 
 /* 标本地质热点标注 */
 .model-hotspots { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.model-dot { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border: 1px solid rgba(255,160,100,.45); border-radius: 999px; background: rgba(6,10,18,.72); color: #ffd3a0; font-size: 10px; letter-spacing: .06em; cursor: pointer; pointer-events: auto; white-space: nowrap; transform: translate(-50%, -50%); transition: background .2s, border-color .2s; }
+.model-dot { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 6px; padding: 4px; border: 1px solid rgba(255,160,100,.45); border-radius: 999px; background: rgba(6,10,18,.62); color: #ffd3a0; font-size: 10px; letter-spacing: .06em; cursor: pointer; pointer-events: auto; white-space: nowrap; transition: background .2s, border-color .2s, padding .2s; }
+.model-dot span { display: none; }
+.model-dot:hover, .model-dot.is-active { padding: 4px 10px 4px 5px; }
+.model-dot:hover span, .model-dot.is-active span { display: inline; }
 .model-dot[hidden] { display: none; }
 .model-dot i { width: 7px; height: 7px; border-radius: 50%; background: #ff8a4c; box-shadow: 0 0 8px #ff6a3d; flex: none; }
 .model-dot:hover, .model-dot.is-active { background: rgba(255,106,61,.28); border-color: #ff9a5c; }

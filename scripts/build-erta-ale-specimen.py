@@ -13,6 +13,7 @@ import json
 import math
 import os
 import random
+import sys
 from mathutils import Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -413,6 +414,12 @@ def build_base(mat):
     return obj
 
 def main():
+    global CUT_START, CUT_END, OUT
+    full = "--full" in sys.argv
+    if full:
+        CUT_START = 0.0
+        CUT_END = 0.0
+        OUT = os.path.join(ROOT, "public", "models", "specimens", "erta-ale-full.glb")
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     for m in list(bpy.data.materials): bpy.data.materials.remove(m)
@@ -430,21 +437,21 @@ def main():
     mat_plinth = new_material("MuseumPlinth", base=(0.025,0.030,0.042,1), rough=0.75)
 
     build_surface(mat_surface)
-    build_cut_face("CutFaceA", CUT_START, mat_strata)
-    build_cut_face("CutFaceB", CUT_END, mat_strata)
-    build_bottom(mat_strata)
     build_lava_lake(mat_lake)
     # 从火口南缘溢出的三条熔岩流（真实照片裂纹贴图）
     build_lava_flow("LavaFlowSouth1", math.radians(-78), 0.18, 0.74, 0.055, mat_flow)
     build_lava_flow("LavaFlowSouth2", math.radians(-96), 0.19, 0.68, 0.048, mat_flow)
     build_lava_flow("LavaFlowSouth3", math.radians(-60), 0.17, 0.58, 0.038, mat_flow)
-    build_magma_chamber(mat_magma)
-    build_conduit(mat_magma)
-    # 沿两条剖面内侧侵入的岩脉与岩床（锥形收尖，与地层共生）
-    build_dike("DikeFaceA", CUT_START, 0.06, 0.72, -0.37, -0.12, mat_dike)
-    build_dike("DikeFaceB", CUT_END, 0.08, 0.66, -0.36, -0.15, mat_dike)
-    build_dike("SillFaceA", CUT_START, 0.14, 0.58, -0.23, -0.20, mat_dike)
-    build_base(mat_plinth)
+    if not full:
+        build_cut_face("CutFaceA", CUT_START, mat_strata)
+        build_cut_face("CutFaceB", CUT_END, mat_strata)
+        build_bottom(mat_strata)
+        build_magma_chamber(mat_magma)
+        build_conduit(mat_magma)
+        build_dike("DikeFaceA", CUT_START, 0.06, 0.72, -0.37, -0.12, mat_dike)
+        build_dike("DikeFaceB", CUT_END, 0.08, 0.66, -0.36, -0.15, mat_dike)
+        build_dike("SillFaceA", CUT_START, 0.14, 0.58, -0.23, -0.20, mat_dike)
+        build_base(mat_plinth)
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     bpy.ops.object.select_all(action="SELECT")

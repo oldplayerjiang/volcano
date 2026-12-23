@@ -392,6 +392,7 @@
         <div class="model-dialog" role="dialog" aria-modal="true" aria-label="火山体三维模型">
           <canvas id="model-canvas"></canvas>
           <canvas id="specimen-canvas" hidden></canvas>
+          <canvas id="specimen-cut-canvas" hidden></canvas>
           <div class="model-overlay-top">
             <div>
               <div class="model-kicker">VOLCANIC SPECIMEN · REALTIME PHOTOREAL RENDER</div>
@@ -405,6 +406,7 @@
           <div class="model-overlay-bottom">
             <div class="model-specs" id="model-specs"></div>
             <div class="model-controls">
+              <button class="btn btn-ghost" id="model-toggle-cut" type="button" hidden>解剖剖面</button>
               <button class="btn btn-ghost" id="model-view-cut" type="button" hidden>完整外观</button>
               <button class="btn btn-ghost" id="model-view-top" type="button" hidden>俯视火口</button>
               <button class="btn btn-ghost" id="model-spin" type="button" aria-pressed="true">自动旋转</button>
