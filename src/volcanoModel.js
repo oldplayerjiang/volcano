@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { tRock, tType } from './i18n.js';
+import { createSpecimenRenderer } from './specimenRenderer.js';
 
 const SPECIMEN_ID = '221080';
 
@@ -31,17 +32,22 @@ const SPECIMEN_HOTSPOTS = [
 let ctx = null;
 let currentVolcano = null;
 let raf = 0;
-let spin = true;
+let spin = false;
 let onModalClose = null;
 let isSpecimen = false;
 let hotspots = [];
 let activeHotspot = null;
+let specimenCtx = null;
 
 const VIEWS = {
-  reset: [0.85, 0.85, -1.95],   // 默认：同时看见外观与内部剖面
-  exterior: [-0.90, 1.45, 1.70], // 完整外观
+  reset: [1.0, 0.55, -2.05],    // 默认：含天空与地层的剖面视角
+  exterior: [-0.90, 1.35, 1.70], // 完整外观
   top: [0.20, 2.35, 0.15]       // 俯视火口与熔岩湖
 };
+
+function activeCamera() {
+  return isSpecimen && specimenCtx ? specimenCtx.camera : ctx?.camera;
+}
 
 async function ensureContext() {
   if (ctx) return ctx;
@@ -66,7 +72,7 @@ async function ensureContext() {
   controls.maxPolarAngle = Math.PI * 0.49;
   controls.target.set(0, -0.05, 0);
   controls.autoRotate = spin;
-  controls.autoRotateSpeed = 0.7;
+  controls.autoRotateSpeed = 0.45;
   // 中性均匀灯光：让地质剖面层理、真实照片纹理与熔岩发光同时清晰
   scene.add(new THREE.AmbientLight(0xc8d4e8, 1.25));
   const key = new THREE.DirectionalLight(0xffe6c8, 2.1);
@@ -118,15 +124,18 @@ function buildHotspotDom() {
 }
 
 function updateHotspots() {
-  if (!ctx || !isSpecimen) return;
+  if (!isSpecimen) return;
   const host = document.getElementById('model-hotspots');
   if (!host) return;
-  const rect = ctx.canvas.getBoundingClientRect();
+  const cam = activeCamera();
+  if (!cam) return;
+  const el = isSpecimen ? document.getElementById('specimen-canvas') : ctx.canvas;
+  const rect = el.getBoundingClientRect();
   const v = new THREE.Vector3();
   for (const h of hotspots) {
     const btn = host.querySelector(`[data-hotspot-id="${h.id}"]`);
     if (!btn) continue;
-    v.set(...h.pos).project(ctx.camera);
+    v.set(...h.pos).project(cam);
     const x = (v.x * 0.5 + 0.5) * rect.width;
     const y = (-v.y * 0.5 + 0.5) * rect.height;
     const visible = v.z > -1 && v.z < 1 && x > 30 && x < rect.width - 30 && y > 70 && y < rect.height - 90;
@@ -137,18 +146,23 @@ function updateHotspots() {
 }
 
 function loop() {
-  if (!ctx || ctx.modal.hidden) { raf = 0; return; }
-  ctx.controls.update();
-  ctx.renderer.render(ctx.scene, ctx.camera);
+  const modal = document.getElementById('model-modal');
+  if (modal.hidden || (!isSpecimen && !ctx)) { raf = 0; return; }
+  if (ctx && !document.getElementById('model-canvas').hidden) {
+    ctx.controls.update();
+    ctx.renderer.render(ctx.scene, ctx.camera);
+  }
   if (isSpecimen) updateHotspots();
   raf = requestAnimationFrame(loop);
 }
 
 function setView(key) {
-  if (!ctx || !VIEWS[key]) return;
-  ctx.camera.position.set(...VIEWS[key]);
-  ctx.controls.target.set(0, -0.05, 0);
-  ctx.controls.update();
+  if (!VIEWS[key]) return;
+  const target = isSpecimen && specimenCtx ? specimenCtx : ctx;
+  if (!target) return;
+  target.camera.position.set(...VIEWS[key]);
+  target.controls.target.set(0, -0.05, 0);
+  target.controls.update();
 }
 
 export async function openVolcanoModel(v, closeCb) {
@@ -175,8 +189,35 @@ export async function openVolcanoModel(v, closeCb) {
   document.getElementById('model-view-cut')?.toggleAttribute('hidden', !isSpecimen);
   document.getElementById('model-view-top')?.toggleAttribute('hidden', !isSpecimen);
   if (specs) specs.innerHTML = '';
+  const basicCanvas = document.getElementById('model-canvas');
+  const specCanvas = document.getElementById('specimen-canvas');
+  if (isSpecimen) {
+    basicCanvas.hidden = true;
+    specCanvas.hidden = false;
+    if (loading) { loading.hidden = false; loading.textContent = '正在合成写实火山标本…'; }
+    if (!specimenCtx) specimenCtx = await createSpecimenRenderer(specCanvas);
+    else specimenCtx.start();
+    if (currentVolcano?.id !== v.id || modal.hidden) { specimenCtx.stop(); return; }
+    specimenCtx.controls.autoRotate = spin;
+    setView('reset');
+    if (specs) {
+      const elev = typeof v.el === 'number' ? `${v.el > 0 ? '+' : ''}${v.el} m` : '—';
+      specs.innerHTML = [
+        ['真实海拔', elev], ['火山类型', tType(v.t)], ['主要岩石', tRock(v.rock)],
+        ['地貌重建', '50 km 盾状 · 椭圆破火山口 · 10 层内部剖面'],
+        ['写实管线', 'PBR 微表面 · 顶点 AO · 实景环境 · 动态熔岩']
+      ].map(([k, val]) => `<div><span>${k}</span><b>${esc(val)}</b></div>`).join('');
+    }
+    buildHotspotDom();
+    if (loading) loading.hidden = true;
+    if (!raf) loop();
+    return;
+  }
+  specCanvas.hidden = true;
+  basicCanvas.hidden = false;
+  if (specimenCtx) specimenCtx.stop();
   const c = await ensureContext();
-  setView(isSpecimen ? 'reset' : 'reset');
+  setView('reset');
   resize();
   if (c.model) { c.scene.remove(c.model); c.model = null; }
   const rel = isSpecimen ? 'models/specimens/erta-ale.glb' : `models/volcanoes/${v.id}.glb`;
@@ -213,6 +254,7 @@ export function closeVolcanoModel() {
   if (modal) modal.hidden = true;
   currentVolcano = null;
   isSpecimen = false;
+  specimenCtx?.stop();
   if (raf) { cancelAnimationFrame(raf); raf = 0; }
   onModalClose?.();
   onModalClose = null;
@@ -223,6 +265,7 @@ export function initVolcanoModelControls() {
   document.getElementById('model-spin')?.addEventListener('click', (e) => {
     spin = !spin;
     if (ctx) ctx.controls.autoRotate = spin;
+    if (specimenCtx) specimenCtx.controls.autoRotate = spin;
     e.currentTarget.setAttribute('aria-pressed', String(spin));
     e.currentTarget.classList.toggle('is-on', spin);
   });
