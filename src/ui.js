@@ -28,6 +28,8 @@ import { activityScore, similarVolcanoes } from './metrics.js';
 import { platformLinks, satelliteLinks, curatedLinks } from './links.js';
 import { TIMELINE_EVENTS, getVolcanoStory } from './stories.js';
 import { VEI_SPECS, getWindBelt, buildTectonicSvg } from './geophysics.js';
+import { magmaFingerprint, petrogenesisGroups } from './petrology.js';
+import { buildThemes } from './themes.js';
 import { LavaRunGame } from './game.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -115,6 +117,8 @@ export class UI {
     getAudio,
     onGameEvent,
     onChronicleAction,
+    onThemeSelect,
+    onHighlightGroup,
     meta
   }) {
     this.list = list;
@@ -150,6 +154,8 @@ export class UI {
     this.getAudio = getAudio || (() => null);
     this.onGameEvent = onGameEvent || null;
     this.onChronicleAction = onChronicleAction || (() => {});
+    this.onThemeSelect = onThemeSelect || null;
+    this.onHighlightGroup = onHighlightGroup || null;
     this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
     this.loadDetails = loadDetails || (() => Promise.resolve({}));
@@ -444,6 +450,11 @@ export class UI {
         this.setDetailView(viewTab.dataset.detailTab);
         return;
       }
+      const petroBtn = e.target.closest('[data-petro-highlight]');
+      if (petroBtn) {
+        this.onHighlightGroup?.(petroBtn.dataset.petroHighlight);
+        return;
+      }
       if (e.target.closest('[data-action="close"]')) {
         this.onClose();
         return;
@@ -685,6 +696,12 @@ export class UI {
       this._renderCompare();
     });
     el.dataBody.addEventListener('click', (e) => {
+      const themeCard = e.target.closest('[data-theme-id]');
+      if (themeCard) {
+        const ids = (themeCard.dataset.themeIds || '').split(',').filter(Boolean);
+        this.onThemeSelect?.(ids, themeCard.dataset.themeId);
+        return;
+      }
       const scatterPt = e.target.closest('[data-jump-volcano]');
       if (scatterPt) {
         const v = this.list.find((item) => item.id === scatterPt.dataset.jumpVolcano);
@@ -1106,7 +1123,7 @@ export class UI {
   }
 
   setDetailView(view) {
-    const target = view === 'story' ? 'story' : view === 'geophysics' ? 'geophysics' : 'overview';
+    const target = view === 'story' ? 'story' : view === 'geophysics' ? 'geophysics' : view === 'petrology' ? 'petrology' : 'overview';
     this.detailView = target;
     for (const tab of this.el.detail.querySelectorAll('[data-detail-tab]')) {
       const active = tab.dataset.detailTab === target;
@@ -1116,6 +1133,7 @@ export class UI {
     for (const pane of this.el.detail.querySelectorAll('[data-detail-view]')) {
       pane.hidden = pane.dataset.detailView !== target;
     }
+    if (target === 'petrology' && this.currentV) this._renderPetrologyPane(this.currentV);
     if (target === 'geophysics' && this.currentV) {
       const v = this.currentV;
       this._renderGeophysicsPane(v);
@@ -1394,6 +1412,7 @@ export class UI {
         <div class="detail-tabs" role="tablist" aria-label="详情视图">
           <button class="detail-tab is-active" type="button" data-detail-tab="overview" role="tab" aria-selected="true">档案概览</button>
           <button class="detail-tab" type="button" data-detail-tab="geophysics" role="tab" aria-selected="false">深部构造与推演</button>
+          <button class="detail-tab" type="button" data-detail-tab="petrology" role="tab" aria-selected="false">岩浆工厂</button>
           <button class="detail-tab" type="button" data-detail-tab="story" role="tab" aria-selected="false">历史事件</button>
         </div>
         <div class="detail-view" data-detail-view="overview">
@@ -1429,6 +1448,9 @@ export class UI {
         <div class="detail-view" data-detail-view="geophysics" hidden>
           <div data-slot="geophysics"></div>
         </div>
+        <div class="detail-view" data-detail-view="petrology" hidden>
+          <div data-slot="petrology"></div>
+        </div>
         <div class="detail-view" data-detail-view="story" hidden>
           <div data-slot="story"></div>
         </div>
@@ -1457,6 +1479,56 @@ export class UI {
       const target = this.list.find((x) => x.id === btn.dataset.similar);
       if (target) this.onSelect?.(target);
     });
+  }
+
+  /** 岩浆工厂：构造×地壳×岩石的成因推理卡（教学推断） */
+  _renderPetrologyPane(v) {
+    const host = this.el.detail.querySelector('[data-slot="petrology"]');
+    if (!host || !v) return;
+    const fp = magmaFingerprint(v);
+    const groups = petrogenesisGroups(this.list);
+    const group = groups.find((g) => g.setting === fp.setting && g.crust.key === fp.crust.key);
+    const sio2Pct = Math.round(((fp.inferredSio2 - 42) / 36) * 100);
+    const escHtml = esc;
+    host.innerHTML = `
+      <section class="block petro-card">
+        <div class="sim-lab-head">
+          <div>
+            <span class="sim-badge">MAGMA FACTORY · 岩浆工厂</span>
+            <h3>从板块到熔岩：${escHtml(fp.settingLabel)}的成因链</h3>
+          </div>
+          <span class="sim-tag-caveat">教学成因推断</span>
+        </div>
+        <p class="sim-desc">${escHtml(fp.process)}。${escHtml(fp.crust.note)}。</p>
+        <div class="petro-chain">
+          <div class="petro-step"><span>构造背景</span><b>${escHtml(fp.settingLabel)}</b></div>
+          <div class="petro-arrow">→</div>
+          <div class="petro-step"><span>地壳厚度</span><b>${escHtml(fp.crust.label)}</b></div>
+          <div class="petro-arrow">→</div>
+          <div class="petro-step"><span>岩浆路径</span><b>${escHtml(fp.path)}</b></div>
+          <div class="petro-arrow">→</div>
+          <div class="petro-step"><span>主要岩石</span><b>${escHtml(fp.rock)}</b></div>
+          <div class="petro-arrow">→</div>
+          <div class="petro-step"><span>喷发风格</span><b>${escHtml(fp.style)}</b></div>
+        </div>
+        <div class="petro-metrics">
+          <div><span>二氧化硅倾向</span><b>${escHtml(fp.silica)}</b></div>
+          <div><span>黏度</span><b>${escHtml(fp.viscosity)}</b></div>
+          <div><span>含气量</span><b>${escHtml(fp.gas)}</b></div>
+          <div><span>典型地貌</span><b>${escHtml(fp.landform)}</b></div>
+        </div>
+        <div class="petro-sio2">
+          <div class="petro-sio2-head"><span>推定 SiO₂ 含量（教学模型）</span><b>≈ ${fp.inferredSio2}%</b></div>
+          <div class="petro-sio2-track"><span style="width:${sio2Pct}%"></span></div>
+          <div class="petro-sio2-scale"><span>基性 · 低黏</span><span>中性</span><span>酸性 · 高黏</span></div>
+        </div>
+        ${group ? `<div class="petro-group">
+          <div class="petro-group-head"><span>同成因组合</span><b>${group.count} 座火山</b></div>
+          <p>主要岩石：${group.topRocks.map((r) => escHtml(r.name) + '（' + r.n + '）').join('、')}</p>
+          <button class="btn btn-ghost" type="button" data-petro-highlight="${escHtml(group.key)}">在地球上高亮这组火山</button>
+        </div>` : ''}
+        <p class="petro-disclaimer">${escHtml(fp.disclaimer)}；实际喷发行为须以监测机构数据为准。</p>
+      </section>`;
   }
 
   _renderGeophysicsPane(v) {
@@ -1925,12 +1997,27 @@ export class UI {
     this.loadDetails()
       .then((details) => {
         this.details = details;
+        this._renderThemes();
         if (!el.dataModal.hidden) this._renderCompare();
       })
       .catch(() => {});
     if (el.dataModal.hidden) this._trackModalFocus(el.dataModal);
     el.dataModal.hidden = false;
     document.getElementById('data-close').focus();
+  }
+
+  /** 主题星群卡片：按气质策展的火山集合 */
+  _renderThemes() {
+    const slot = this.el.dataBody?.querySelector('[data-slot="themes"]');
+    if (!slot) return;
+    const themes = buildThemes(this.list, this.details);
+    slot.innerHTML = themes.map((t) => `
+      <button type="button" class="theme-card" data-theme-id="${esc(t.id)}" data-theme-ids="${t.volcanoIds.join(',')}">
+        <span class="theme-sub">${esc(t.subtitle)}</span>
+        <b>${esc(t.name)}</b>
+        <span class="theme-desc">${esc(t.desc)}</span>
+        <span class="theme-count">${t.count} 座火山 →</span>
+      </button>`).join('');
   }
 
   _buildDataCharts() {
@@ -2114,6 +2201,11 @@ export class UI {
             <label>火山 B <select data-compare="b">${compareOptions(this.compareIds[1])}</select></label>
           </div>
           <div data-slot="compare-result"></div>
+        </section>
+
+        <section class="data-card data-card-wide">
+          <h3>主题星群 <small>按火山气质策展，一键在地球上点亮同类火山</small></h3>
+          <div class="theme-grid" data-slot="themes"></div>
         </section>
 
         <section class="data-card data-card-wide">

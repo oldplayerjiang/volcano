@@ -4,9 +4,55 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { haversineKm } from './coords.js';
 
 const BASE = import.meta.env.BASE_URL;
+
+const CINEMA_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uResolution: { value: new THREE.Vector2(1280, 720) },
+    uStrength: { value: 1 }
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform vec2 uResolution;
+    uniform float uStrength;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main() {
+      vec2 uv = vUv;
+      vec2 c = uv - 0.5;
+      float r2 = dot(c, c);
+      // 边缘 0.5px 微色差
+      vec2 off = c * r2 * 0.004;
+      vec3 col;
+      col.r = texture2D(tDiffuse, uv + off).r;
+      col.g = texture2D(tDiffuse, uv).g;
+      col.b = texture2D(tDiffuse, uv - off).b;
+      // 冷暖分离 filmic grade：暗部青蓝、亮部暖橙
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      vec3 shadowTint = vec3(0.95, 0.99, 1.06);
+      vec3 highlightTint = vec3(1.05, 1.01, 0.95);
+      col *= mix(shadowTint, highlightTint, smoothstep(0.12, 0.78, lum));
+      col = pow(max(col, 0.0), vec3(0.98, 1.0, 1.02));
+      // 暗角
+      float vig = 1.0 - smoothstep(0.22, 0.86, r2) * 0.34;
+      col *= vig;
+      // 极低强度动态胶片颗粒，随亮度自适应
+      float grain = (hash(uv * uResolution + fract(uTime) * 137.0) - 0.5) * 0.022;
+      col += grain * (0.35 + (1.0 - lum) * 0.65);
+      gl_FragColor = vec4(mix(texture2D(tDiffuse, uv).rgb, col, uStrength), 1.0);
+    }
+`,
+};
 
 /** 经纬度 → 三维坐标（与等距圆柱投影贴图对齐） */
 export function latLonToVector3(lat, lon, radius = 1, target = new THREE.Vector3()) {
@@ -123,6 +169,7 @@ export class Globe {
     this._buildCosmos();
     this._buildEarth();
     this._buildAtmosphere();
+    this._buildAurora();
     this._buildGraticule();
     this._buildArcGroup();
     this._setupPostProcessing();
@@ -793,6 +840,89 @@ export class Globe {
     this.halo = halo;
   }
 
+  /** 高纬极光椭圆环：夜侧流动绿紫帘幕，随太阳经度偏转 */
+  _buildAurora() {
+    const group = new THREE.Group();
+    const R = 1.028;
+    const uniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+      uMagmaMode: { value: 0 },
+      uReliefMode: { value: 0 }
+    };
+    const vertex = /* glsl */ `
+      varying vec3 vNormalW;
+      varying vec3 vPosW;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vPosW = world.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `;
+    const fragment = /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform float uMagmaMode;
+      uniform float uReliefMode;
+      varying vec3 vNormalW;
+      varying vec3 vPosW;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
+        return v;
+      }
+      void main() {
+        vec3 n = normalize(vNormalW);
+        float latAbs = abs(asin(clamp(n.y, -1.0, 1.0)));
+        // 卵形带 60°~80°，中心约 69°，边缘柔化
+        float band = smoothstep(1.02, 1.16, latAbs) * (1.0 - smoothstep(1.30, 1.42, latAbs));
+        float lon = atan(n.z, n.x);
+        float t = uTime * 0.14;
+        float curtain = fbm(vec2(lon * 3.4 + t, latAbs * 12.0 - t * 0.6));
+        float ray = fbm(vec2(lon * 11.0 - t * 1.8, latAbs * 6.0));
+        float shape = band * smoothstep(0.36, 0.78, curtain * 0.65 + ray * 0.35);
+        // 夜侧可见（地平线以下为夜）
+        float sunDot = dot(n, normalize(uSunDir));
+        float night = smoothstep(0.16, -0.22, sunDot);
+        float lensFade = 1.0 - uMagmaMode * 0.65 - uReliefMode * 0.85;
+        float a = shape * night * lensFade * 0.62;
+        // 低层绿、高层紫的帘幕渐变
+        float high = smoothstep(1.18, 1.38, latAbs);
+        vec3 green = vec3(0.22, 0.96, 0.55);
+        vec3 violet = vec3(0.62, 0.36, 0.98);
+        vec3 col = mix(green, violet, high * 0.72 + ray * 0.16);
+        gl_FragColor = vec4(col * a, 1.0);
+      }
+    `;
+    const material = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: vertex,
+      fragmentShader: fragment,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false
+    });
+    // 北纬 60°~80° 与南纬对称窄带
+    const deg = THREE.MathUtils.degToRad;
+    const north = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 20, 0, Math.PI * 2, deg(10), deg(20)), material);
+    const south = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 20, 0, Math.PI * 2, deg(150), deg(20)), material);
+    north.renderOrder = 1;
+    south.renderOrder = 1;
+    group.add(north, south);
+    this.scene.add(group);
+    this.aurora = group;
+    this.auroraUniforms = uniforms;
+  }
+
   _buildGraticule() {
     const group = new THREE.Group();
     const R = 1.0022;
@@ -1145,8 +1275,12 @@ export class Globe {
     );
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
+    const grade = new ShaderPass(CINEMA_GRADE_SHADER);
+    grade.uniforms.uResolution.value.set(this.width || window.innerWidth, this.height || window.innerHeight);
+    composer.addPass(grade);
     this.composer = composer;
     this.bloomPass = bloom;
+    this.gradePass = grade;
     this.postProcessingAvailable = true;
   }
 
@@ -1222,6 +1356,7 @@ export class Globe {
       this.composer.setPixelRatio(Math.min(dpr, this.postPixelRatioCap));
       this.composer.setSize(w, h);
     }
+    if (this.gradePass) this.gradePass.uniforms.uResolution.value.set(w, h);
     if (this.stars) this.stars.material.uniforms.uPixelRatio.value = dpr;
     this._applyViewOffset();
   }
@@ -1292,6 +1427,14 @@ export class Globe {
     if (this.halo) {
       this.halo.material.uniforms.uSunDir.value.copy(this.sunDir);
       this.halo.material.uniforms.uMagmaMode.value = magmaW;
+    }
+    if (this.gradePass) this.gradePass.uniforms.uTime.value = this.elapsed;
+    if (this.auroraUniforms) {
+      this.auroraUniforms.uTime.value = this.elapsed;
+      this.auroraUniforms.uSunDir.value.copy(this.sunDir);
+      this.auroraUniforms.uMagmaMode.value = magmaW;
+      this.auroraUniforms.uReliefMode.value = reliefW;
+      this.aurora.visible = this.qualityTier !== 'low';
     }
     if (this.sunDisc) {
       this.sunDisc.position.copy(this.sunDir).multiplyScalar(62);

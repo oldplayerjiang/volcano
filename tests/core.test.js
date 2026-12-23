@@ -10,6 +10,8 @@ import { TRIVIA, getDailyTrivia, getRandomTrivia } from '../src/trivia.js';
 import { activityScore, formatDistance, regionPulse, similarVolcanoes } from '../src/metrics.js';
 import { GAME_CONFIG, BEST_KEY, circleRectHit, createGameState, difficultyAt, loadBest, saveBest, stepGame } from '../src/game.js';
 import { CHRONICLE_EVENTS, Chronicle } from '../src/chronicle.js';
+import { magmaFingerprint, petrogenesisGroups, parseTectonic } from '../src/petrology.js';
+import { buildThemes, THEME_DEFS } from '../src/themes.js';
 
 describe('坐标工具', () => {
   it('同一点距离为零', () => {
@@ -210,6 +212,48 @@ describe('数据一致性与边界修复', () => {
     const d = JSON.parse(readFileSync(new URL('../public/data/details-core.json', import.meta.url), 'utf8'));
     expect(d['357093'].eruptionCount).toBe(3);
     expect(d['357093'].eruptionCountPhrase).toBe('three eruptions');
+  });
+});
+
+
+describe('岩浆工厂 · 成因推理机', () => {
+  it('解析构造背景与地壳厚度', () => {
+    const a = parseTectonic('Subduction zone / Continental crust (> 25 km)');
+    expect(a.setting).toBe('Subduction zone');
+    expect(a.crust.key).toBe('thick');
+    const b = parseTectonic('Rift zone / Oceanic crust (< 15 km)');
+    expect(b.setting).toBe('Rift zone');
+    expect(b.crust.key).toBe('thin');
+  });
+
+  it('为火山生成教学性岩浆指纹', () => {
+    const v = { id: '211040', ts: 'Subduction zone / Continental crust (> 25 km)', rock: 'Andesite / Basaltic Andesite' };
+    const fp = magmaFingerprint(v);
+    expect(fp.settingLabel).toBe('俯冲带');
+    expect(fp.viscosity).toBe('中高');
+    expect(fp.disclaimer).toContain('教学');
+    expect(fp.inferredSio2).toBeGreaterThan(58);
+  });
+
+  it('按成因组合分组且覆盖全部火山', () => {
+    const list = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+    const groups = petrogenesisGroups(list);
+    expect(groups.reduce((s, g) => s + g.count, 0)).toBe(list.length);
+    expect(groups[0].topRocks.length).toBeGreaterThan(0);
+  });
+});
+
+describe('主题星群 · 策展探索', () => {
+  it('从详情标签聚合出主题与火山 ID', () => {
+    const list = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+    const details = JSON.parse(readFileSync(new URL('../public/data/details.json', import.meta.url), 'utf8'));
+    const themes = buildThemes(list, details);
+    expect(themes.length).toBe(THEME_DEFS.length);
+    for (const t of themes) {
+      expect(t.count).toBe(t.volcanoIds.length);
+      expect(t.count).toBeGreaterThan(0);
+      expect(new Set(t.volcanoIds).size).toBe(t.volcanoIds.length);
+    }
   });
 });
 

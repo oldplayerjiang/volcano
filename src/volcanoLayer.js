@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { latLonToVector3 } from './globe.js';
 import { activityClass } from './i18n.js';
+import { getWindBelt } from './geophysics.js';
 
 const MARKER_RADIUS = 1.004;
 const CLASS_SIZE = { recent: 11.2, c20: 9.6, historic: 8.5, holocene: 7.5 };
@@ -449,7 +450,8 @@ export class VolcanoLayer {
   }
 
   _buildPlume() {
-    const count = 150;
+    // 四阶段喷发羽流：喷射柱 → 对流柱 → 平流层伞盖 → 灰烬沉降，单 drawcall
+    const count = 520;
     this.plumeCount = count;
     const geometry = new THREE.BufferGeometry();
     this.plumePos = new Float32Array(count * 3);
@@ -474,20 +476,23 @@ export class VolcanoLayer {
     this.globe.scene.add(this.plume);
 
     this.plumeSeeds = Array.from({ length: count }, () => ({
-      speed: 0.022 + Math.random() * 0.024,
-      life: 3 + Math.random() * 3,
-      offset: Math.random() * 6,
+      speed: 0.022 + Math.random() * 0.026,
+      life: 4.5 + Math.random() * 3.5,
+      offset: Math.random() * 8,
       angle: Math.random() * Math.PI * 2,
-      radial: 0.2 + Math.random() * 0.9,
-      size: 0.012 + Math.random() * 0.014
+      radial: 0.2 + Math.random() * 0.95,
+      size: 0.010 + Math.random() * 0.014,
+      swirl: (Math.random() - 0.5) * 0.6
     }));
     this.plumeOrigin = new THREE.Vector3();
     this.plumeNormal = new THREE.Vector3(0, 1, 0);
     this.plumeU = new THREE.Vector3(1, 0, 0);
     this.plumeW = new THREE.Vector3(0, 0, 1);
     this.plumeIntensity = 1;
+    this.plumeWind = 1; // 由 getWindBelt(lat).dirLon 决定东西偏转
     this.plumeHot = new THREE.Color(0xff7a2a);
     this.plumeSmoke = new THREE.Color(0xb9c2cc);
+    this.plumeSulfate = new THREE.Color(0xa9c4de);
   }
 
   /** 合并所有过滤条件后刷新可见性 */
@@ -617,6 +622,28 @@ export class VolcanoLayer {
         arr[i * 3 + 1] = Math.min(1, arr[i * 3 + 1] * 1.4 + 0.1);
         arr[i * 3 + 2] = Math.min(1, arr[i * 3 + 2] * 1.4 + 0.05);
       }
+    }
+    attr.needsUpdate = true;
+    this._syncSpikeColors();
+  }
+
+  /** 按 ID 集合高亮一组火山（如成因组合、主题星群），传 null 清除 */
+  setHighlightIds(ids) {
+    const attr = this.points.geometry.getAttribute('aColor');
+    const arr = attr.array;
+    if (!ids || !ids.length) {
+      arr.set(this.baseColors);
+      attr.needsUpdate = true;
+      this._syncSpikeColors();
+      return;
+    }
+    const set = new Set(ids.map(String));
+    for (let i = 0; i < this.list.length; i++) {
+      const on = set.has(String(this.list[i].id));
+      const k = on ? 1 : 0.12;
+      arr[i * 3] = Math.min(1, this.baseColors[i * 3] * k + (on ? 0.16 : 0));
+      arr[i * 3 + 1] = Math.min(1, this.baseColors[i * 3 + 1] * k + (on ? 0.08 : 0));
+      arr[i * 3 + 2] = Math.min(1, this.baseColors[i * 3 + 2] * k + (on ? 0.02 : 0));
     }
     attr.needsUpdate = true;
     this._syncSpikeColors();
@@ -756,27 +783,54 @@ export class VolcanoLayer {
       const tipLift = this._spikeDeploy > 0.05 ? this.spikeHeights[this.selectedIndex] * this._spikeDeploy : 0;
       const hot = this.plumeHot;
       const smoke = this.plumeSmoke;
+      const sulfate = this.plumeSulfate;
       const intensity = this.plumeIntensity;
+      const sel = this.list?.[this.selectedIndex];
+      const windDir = sel ? getWindBelt(sel.la).dirLon : 1;
+      const maxHeight = 0.26 + intensity * 0.26;
       const proj = (globe.projScale ?? (globe.height / (2 * Math.tan(THREE.MathUtils.degToRad(globe.camera.fov) / 2)))) * dpr;
       this.plumeMaterial.uniforms.uProj.value = proj;
       for (let i = 0; i < this.plumeCount; i++) {
         const s = this.plumeSeeds[i];
         const age = (time + s.offset) % s.life;
         const k = age / s.life;
-        const h = tipLift + s.speed * age * (0.7 + intensity * 0.5);
-        const spread = (0.003 + (h - tipLift) * 0.42) * s.radial;
-        const ca = Math.cos(s.angle) * spread;
-        const sa = Math.sin(s.angle) * spread;
-        const drift = (h - tipLift) * 0.35;
-        this.plumePos[i * 3] = o.x + n.x * h + u.x * (ca + drift) + w.x * sa;
-        this.plumePos[i * 3 + 1] = o.y + n.y * h + u.y * (ca + drift) + w.y * sa;
-        this.plumePos[i * 3 + 2] = o.z + n.z * h + u.z * (ca + drift) + w.z * sa;
-        const mix = Math.min(1, k * 4);
-        this.plumeCol[i * 3] = hot.r + (smoke.r - hot.r) * mix;
-        this.plumeCol[i * 3 + 1] = hot.g + (smoke.g - hot.g) * mix;
-        this.plumeCol[i * 3 + 2] = hot.b + (smoke.b - hot.b) * mix;
-        this.plumeSize[i] = s.size * (0.6 + k * 2.4);
-        this.plumeAlpha[i] = Math.min(1, k * 8) * Math.pow(1 - k, 1.3) * 0.2 * intensity;
+        // 四阶段高度：0-0.18 喷射柱急升，0.18-0.55 对流柱缓升，0.55-0.78 伞盖平台，0.78-1 沉降
+        const rise = k < 0.62
+          ? (1 - Math.exp(-k * 5.2)) / (1 - Math.exp(-3.224))
+          : 1 - Math.max(0, (k - 0.62) / 0.38) * 0.16;
+        const h = tipLift + rise * maxHeight * (0.72 + s.speed * 8);
+        // 半径：先收束，对流段缓慢扩张，伞盖段指数张开
+        const expand = k < 0.5
+          ? 0.004 + k * 0.10
+          : 0.054 + Math.pow((k - 0.5) * 2, 1.5) * 0.62;
+        const spread = expand * s.radial * (0.65 + intensity * 0.55);
+        const swirl = s.swirl * k * 0.06;
+        const ca = Math.cos(s.angle + swirl * 6) * spread;
+        const sa = Math.sin(s.angle + swirl * 6) * spread;
+        // 伞盖段按盛行风带弯曲，形成下风向灰羽
+        const windBend = Math.pow(Math.max(0, k - 0.26) / 0.74, 1.6) * maxHeight * 0.58 * windDir;
+        const lateral = ca + windBend;
+        this.plumePos[i * 3] = o.x + n.x * h + u.x * lateral + w.x * sa;
+        this.plumePos[i * 3 + 1] = o.y + n.y * h + u.y * lateral + w.y * sa;
+        this.plumePos[i * 3 + 2] = o.z + n.z * h + u.z * lateral + w.z * sa;
+        // 颜色演化：炽热橙 → 灰烬灰 → 平流层硫酸盐蓝白
+        let cr, cg, cb;
+        if (k < 0.22) {
+          const m = k / 0.22;
+          cr = hot.r + (smoke.r - hot.r) * m;
+          cg = hot.g + (smoke.g - hot.g) * m;
+          cb = hot.b + (smoke.b - hot.b) * m;
+        } else {
+          const m = Math.min(1, (k - 0.22) / 0.55);
+          cr = smoke.r + (sulfate.r - smoke.r) * m;
+          cg = smoke.g + (sulfate.g - smoke.g) * m;
+          cb = smoke.b + (sulfate.b - smoke.b) * m;
+        }
+        this.plumeCol[i * 3] = cr;
+        this.plumeCol[i * 3 + 1] = cg;
+        this.plumeCol[i * 3 + 2] = cb;
+        this.plumeSize[i] = s.size * (0.5 + Math.pow(k, 1.2) * 3.2);
+        this.plumeAlpha[i] = Math.min(1, k * 10) * Math.pow(1 - k, 1.45) * 0.19 * intensity;
       }
       const g = this.plume.geometry;
       g.attributes.position.needsUpdate = true;

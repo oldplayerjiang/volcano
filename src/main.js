@@ -10,6 +10,7 @@ import { TOUR_CHAPTERS } from './stories.js';
 import { EruptionSimulator } from './geophysics.js';
 import { createAmbientAudio } from './audio.js';
 import { Chronicle, CHRONICLE_EVENTS } from './chronicle.js';
+import { petrogenesisGroups } from './petrology.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -461,6 +462,7 @@ async function start() {
     if (btn) triggerHotspot(btn.dataset.hotspot);
   });
 
+  let highlightKey = null;
   ui = new UI({
     list,
     meta,
@@ -527,6 +529,28 @@ async function start() {
       if (ev.type === 'over' && ev.score > 0) {
         ui.showToast('熔岩逃生结束 · 得分 <b>' + Math.floor(ev.score) + '</b> · 最高 <b>' + Math.floor(ev.best) + '</b>');
       }
+    },
+    onThemeSelect: (ids, themeId) => {
+      if (!ids || !ids.length) return;
+      ui._closeModal(document.getElementById('data-modal'));
+      layer.setHighlightIds(ids);
+      highlightKey = 'theme:' + themeId;
+      const first = list.find((v) => ids.includes(v.id));
+      if (first) select(first, { distance: 2.2 });
+      ui.showToast('主题星群已点亮 · <b>' + ids.length + '</b> 座火山 · 可在详情「岩浆工厂」或点击其它主题切换');
+    },
+    onHighlightGroup: (key) => {
+      if (highlightKey === key) {
+        highlightKey = null;
+        layer.setHighlightIds(null);
+        ui.showToast('已清除成因高亮');
+        return;
+      }
+      const group = petrogenesisGroups(list).find((g) => g.key === key);
+      if (!group) return;
+      highlightKey = key;
+      layer.setHighlightIds(group.ids);
+      ui.showToast('已高亮同成因组合 · <b>' + group.count + '</b> 座火山 · 再次点击清除');
     },
     onChronicleAction: (cmd) => {
       if (!chronicle) return;
