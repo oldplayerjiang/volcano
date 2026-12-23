@@ -4872,3 +4872,16 @@ body.mode-observatory .portrait-card { display: none !important; }
 .model-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 12px; letter-spacing: .16em; color: #ffb076; background: rgba(6,10,18,.7); padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255,140,70,.3); }
 .model-loading[hidden] { display: none; }
 @media (max-width: 760px) { .model-overlay-top { padding: 16px; } .model-overlay-bottom { flex-direction: column; align-items: stretch; padding: 16px; } .model-specs > div { min-width: 80px; padding: 6px 9px; } }
+
+/* 标本地质热点标注 */
+.model-hotspots { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.model-dot { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border: 1px solid rgba(255,160,100,.45); border-radius: 999px; background: rgba(6,10,18,.72); color: #ffd3a0; font-size: 10px; letter-spacing: .06em; cursor: pointer; pointer-events: auto; white-space: nowrap; transform: translate(-50%, -50%); transition: background .2s, border-color .2s; }
+.model-dot[hidden] { display: none; }
+.model-dot i { width: 7px; height: 7px; border-radius: 50%; background: #ff8a4c; box-shadow: 0 0 8px #ff6a3d; flex: none; }
+.model-dot:hover, .model-dot.is-active { background: rgba(255,106,61,.28); border-color: #ff9a5c; }
+.model-note { position: absolute; left: 28px; bottom: 116px; max-width: 360px; padding: 12px 38px 12px 14px; border: 1px solid rgba(255,140,70,.4); border-radius: 10px; background: rgba(8,12,22,.88); backdrop-filter: blur(10px); z-index: 3; }
+.model-note[hidden] { display: none; }
+.model-note b { display: block; font-size: 12px; color: #ffd3a0; margin-bottom: 4px; }
+.model-note span { font-size: 11px; line-height: 1.6; color: #cbd5e6; }
+.model-note button { position: absolute; right: 8px; top: 6px; border: 0; background: none; color: #9aa8bd; font-size: 16px; cursor: pointer; }
+@media (max-width: 760px) { .model-note { left: 16px; right: 16px; max-width: none; bottom: 160px; } .model-dot span { display: none; } .model-dot { padding: 4px; } }
