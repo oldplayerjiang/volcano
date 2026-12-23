@@ -11,6 +11,7 @@ import { EruptionSimulator } from './geophysics.js';
 import { createAmbientAudio } from './audio.js';
 import { Chronicle, CHRONICLE_EVENTS } from './chronicle.js';
 import { petrogenesisGroups } from './petrology.js';
+import { tRegion, tType, formatActivityYear } from './i18n.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -117,6 +118,11 @@ if (typeof ResizeObserver !== 'undefined') {
 /** 根据左侧抽屉收起状态与右侧详情面板可见度，动态对齐地球视觉中心 */
 function updateLayout(immediate = false) {
   syncTopbarHeight();
+  // 影院模式：行星完全居中于全视口，不受侧栏/详情面板宽度影响
+  if (document.body.classList.contains('mode-cinema')) {
+    globe.setViewShift(0, immediate);
+    return;
+  }
   const w = window.innerWidth;
   if (w <= 900) {
     globe.setViewShift(0, immediate);
@@ -306,12 +312,103 @@ async function start() {
 
   document.getElementById('btn-drawer-toggle')?.addEventListener('click', () => toggleDesktopDrawer());
 
+  // ---------- 影院 / 观测台 双模式 ----------
+  let appMode = 'cinema';
+  const portraitEl = document.getElementById('portrait-card');
+  let portraitVolcano = null;
+
+  function setMode(next) {
+    appMode = next === 'observatory' ? 'observatory' : 'cinema';
+    document.body.classList.toggle('mode-cinema', appMode === 'cinema');
+    document.body.classList.toggle('mode-observatory', appMode === 'observatory');
+    const btn = document.getElementById('btn-mode');
+    const label = document.getElementById('btn-mode-label');
+    if (btn) btn.setAttribute('aria-pressed', String(appMode === 'observatory'));
+    if (label) label.textContent = appMode === 'cinema' ? '观测台' : '影院';
+    if (appMode === 'cinema' && portraitVolcano) renderPortrait(portraitVolcano);
+    updateLayout();
+  }
+
+  function renderPortrait(v) {
+    portraitVolcano = v || null;
+    if (!portraitEl) return;
+    if (!v || appMode !== 'cinema') { portraitEl.hidden = true; return; }
+    const photo = ui?.details?.[v.id]?.p;
+    const media = document.getElementById('portrait-media');
+    if (media) media.style.backgroundImage = photo ? `linear-gradient(180deg,transparent 40%,rgba(8,12,22,.9)),url("${photo}")` : '';
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('portrait-kicker', (v.r ? (tRegion(v.r) + ' · ') : '') + 'HOLOCENE VOLCANO');
+    set('portrait-title', v.zh || v.n || '—');
+    set('portrait-en', v.zh ? v.n : '');
+    const facts = document.getElementById('portrait-facts');
+    if (facts) {
+      const elev = typeof v.el === 'number' ? (v.el > 0 ? '+' + v.el : String(v.el)) + ' m' : '—';
+      const year = typeof v.y === 'number' && v.y !== 0 ? String(v.y) : '年代不明';
+      facts.innerHTML = `<div><span>海拔</span><b>${elev}</b></div><div><span>类型</span><b>${tType(v.t)}</b></div><div><span>最近活动</span><b>${year}</b></div>`;
+    }
+    portraitEl.hidden = false;
+  }
+
+  document.getElementById('btn-mode')?.addEventListener('click', () => {
+    setMode(appMode === 'cinema' ? 'observatory' : 'cinema');
+  });
+  document.getElementById('portrait-open')?.addEventListener('click', () => {
+    setMode('observatory');
+    if (portraitVolcano) ui.setDetailView('overview');
+  });
+  document.getElementById('portrait-locate')?.addEventListener('click', () => {
+    if (portraitVolcano) select(portraitVolcano, { distance: 1.7 });
+  });
+
+  // 叙事轨：把章节入口收敛为一条电影字幕条
+  const railActions = {
+    tour: () => document.getElementById('btn-tour')?.click(),
+    chronicle: () => document.getElementById('btn-chronicle')?.click() || ui.openChronicle(CHRONICLE_EVENTS),
+    insights: () => document.getElementById('btn-insights')?.click(),
+    video: () => document.getElementById('btn-video')?.click(),
+    scroll: () => document.getElementById('btn-story-scroll')?.click(),
+    quiz: () => document.getElementById('btn-quiz')?.click(),
+    game: () => document.getElementById('btn-game')?.click()
+  };
+  document.querySelectorAll('[data-rail]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.rail;
+      if (key === 'tour' || key === 'scroll') {
+        document.querySelectorAll('[data-rail]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      } else {
+        setMode('observatory');
+        document.querySelectorAll('[data-rail]').forEach((b) => b.classList.remove('is-active'));
+      }
+      railActions[key]?.();
+    });
+  });
+  const syncRailActive = () => {
+    const active = tour?.active ? 'tour' : scrollStory?.active ? 'scroll' : null;
+    document.querySelectorAll('[data-rail]').forEach((b) => b.classList.toggle('is-active', b.dataset.rail === active));
+  };
+
+  // 开场幕：深空点火，与行星推近镜头同步
+  const curtain = document.getElementById('opening-curtain');
+  if (curtain) {
+    const finishCurtain = () => curtain.classList.add('is-done');
+    curtain.addEventListener('click', finishCurtain);
+    if (!location.hash) {
+      setTimeout(() => curtain.classList.add('is-lit'), 260);
+      setTimeout(finishCurtain, 2600);
+    } else {
+      finishCurtain();
+    }
+  }
+
+  setMode('cinema');
+
   function select(v, { detailView, distance } = {}) {
     if (compareArcActive) clearCompareArc();
     if (!v) {
       layer.setSelected(-1);
       effects?.setAsh(false);
       ui.select(null);
+      renderPortrait(null);
       writeHash({ v: null, story: null });
       updateLayout();
       return;
@@ -324,6 +421,11 @@ async function start() {
     globe.userData.ashOrigin = { lat: v.la, lon: v.lo };
     ui.select(v);
     if (detailView) ui.setDetailView(detailView);
+    if (appMode === 'cinema') {
+      renderPortrait(v);
+      // 详情异步加载后补齐肖像照片
+      setTimeout(() => { if (portraitVolcano?.id === v.id) renderPortrait(v); }, 800);
+    }
     globe.flyTo(v.la, v.lo, distance ? { distance } : {});
     writeHash({ v: v.id, story: null });
   }
@@ -839,6 +941,7 @@ async function start() {
     else if (k === '1') { setVisualStyle('markers'); }
     else if (k === '2') { setVisualStyle('spikes'); }
     else if (k === '3') { setVisualStyle('heatmap'); }
+    else if (k === 'v') { setMode(appMode === 'cinema' ? 'observatory' : 'cinema'); }
   }, true);
 
   // ---------- 历史喷发时间轴 ----------
@@ -925,6 +1028,7 @@ async function start() {
       const volcano = list.find((item) => item.id === chapter.volcanoId);
       if (volcano) select(volcano, { detailView: 'story', distance: chapter.camera?.distance });
       ui.renderTour(chapter, this.index, TOUR_CHAPTERS.length);
+      syncRailActive();
       ui.setTourButtonActive(true);
       writeHash({ v: chapter.volcanoId, story: chapter.id, mode: presenting ? 'present' : null });
     },
@@ -935,6 +1039,7 @@ async function start() {
       if (scrollStory?.active) scrollStory.exit();
       layer.setHighlightYear(null);
       ui.hideTour();
+      syncRailActive();
       setTimelineYear(MAX_YEAR);
       // 退出导览后清空 story/mode，避免刷新或分享时重新进入导览
       writeHash({ story: null, mode: presenting ? 'present' : null });

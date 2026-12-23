@@ -27,11 +27,21 @@
       <div class="cinema-vignette" aria-hidden="true"></div>
 
       <!-- 顶部三区建筑感导航栏 -->
+      <!-- 开场幕：深空 → 行星火脉 -->
+      <div class="opening-curtain" id="opening-curtain" aria-hidden="true">
+        <div class="opening-inner">
+          <div class="opening-kicker">TERRA IGNEA · HOLOCENE ARCHIVE</div>
+          <h2>地球火脉</h2>
+          <p>1209 座全新世火山 · 一部行星的炽热编年史</p>
+          <span class="opening-line"></span>
+        </div>
+      </div>
+
       <header class="topbar">
         <div class="brand-cluster">
           <button
             id="btn-drawer-toggle"
-            class="icon-pill only-desktop"
+            class="icon-pill only-desktop only-observatory"
             type="button"
             aria-expanded="true"
             title="收起/展开左侧火山目录抽屉 (快捷键 [ )"
@@ -41,7 +51,7 @@
               <line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.5" />
             </svg>
           </button>
-          <button id="btn-sidebar" class="btn btn-ghost only-mobile" type="button">目录</button>
+          <button id="btn-sidebar" class="btn btn-ghost only-mobile only-observatory" type="button">目录</button>
           <div class="brand">
             <span class="brand-mark" aria-hidden="true"></span>
             <div class="brand-text">
@@ -55,8 +65,8 @@
           </div>
         </div>
 
-        <!-- 中央四大核心体验支柱 -->
-        <nav class="primary-nav" aria-label="核心体验模式">
+        <!-- 观测模式：完整工具集 -->
+        <nav class="primary-nav only-observatory" aria-label="核心体验模式">
           <button id="btn-tour" class="nav-pill" type="button" aria-pressed="false">
             <span class="nav-idx">01</span>故事导览
           </button>
@@ -71,7 +81,6 @@
           </button>
         </nav>
 
-        <!-- 右侧精密仪器簇 -->
         <div class="topbar-actions">
           <button id="btn-cmd" class="btn btn-cmd" type="button" title="全局命令与火山速查 (Ctrl+K / ⌘K)">
             <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
@@ -84,24 +93,55 @@
           <button id="btn-wander" class="btn btn-primary" type="button" title="随机奇遇一座特色火山并记入护照 (快捷键 R)">
             ✦ 随机奇遇
           </button>
-          <button id="btn-quiz" class="btn btn-ghost" type="button" title="火山侦探线索推理挑战">侦探</button>
-          <button id="btn-game" class="btn btn-ghost" type="button" title="熔岩逃生：躲避火山弹、收集科考样本的街机小游戏">逃生</button>
-          <button id="btn-chronicle" class="btn btn-ghost" type="button" title="行星编年史：穿越万年喷发现场的电影化时间机器">编年史</button>
+          <button id="btn-quiz" class="btn btn-ghost only-observatory" type="button" title="火山侦探线索推理挑战">侦探</button>
+          <button id="btn-game" class="btn btn-ghost only-observatory" type="button" title="熔岩逃生街机小游戏">逃生</button>
           <button id="btn-passport" class="btn btn-ghost btn-passport-pill" type="button" title="我的探索足迹与成就徽章">
             <span>护照</span>
             <em id="passport-lvl-badge">Lv.1</em>
           </button>
-          <button id="btn-present" class="icon-pill only-desktop" type="button" aria-pressed="false" title="沉浸演示模式">
+          <button id="btn-present" class="icon-pill only-desktop only-observatory" type="button" aria-pressed="false" title="沉浸演示模式">
             <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
               <path d="M3 6.5V3.5h3M17 6.5V3.5h-3M3 13.5v3h3M17 13.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
           <button id="btn-glossary" class="icon-pill" type="button" aria-label="知识词典与快捷键" title="火山学词典与快捷键指南 (?)">?</button>
+          <button id="btn-mode" class="mode-toggle" type="button" aria-pressed="false" title="切换影院 / 观测台布局 (Tab 键)">
+            <span class="mode-icon" aria-hidden="true">◈</span>
+            <span id="btn-mode-label">观测台</span>
+          </button>
         </div>
       </header>
 
+      <!-- 影院模式：章节叙事轨 -->
+      <nav class="chapter-rail" id="chapter-rail" aria-label="探索章节">
+        <span class="rail-label">CHAPTERS</span>
+        <button id="btn-tour-rail" class="chapter-item" type="button" data-rail="tour"><i>01</i><span>导览之旅</span></button>
+        <button id="btn-chronicle-rail" class="chapter-item" type="button" data-rail="chronicle"><i>02</i><span>行星编年史</span></button>
+        <button id="btn-insights-rail" class="chapter-item" type="button" data-rail="insights"><i>03</i><span>科学实验室</span></button>
+        <button id="btn-video-rail" class="chapter-item" type="button" data-rail="video"><i>04</i><span>实拍影像</span></button>
+        <button id="btn-story-scroll-rail" class="chapter-item" type="button" data-rail="scroll"><i>05</i><span>文明长卷</span></button>
+        <span class="rail-sep" aria-hidden="true"></span>
+        <button id="btn-quiz-rail" class="chapter-item chapter-mini" type="button" data-rail="quiz"><span>侦探</span></button>
+        <button id="btn-game-rail" class="chapter-item chapter-mini" type="button" data-rail="game"><span>逃生</span></button>
+      </nav>
+
+      <!-- 影院模式：火山肖像卡 -->
+      <aside class="portrait-card" id="portrait-card" hidden aria-live="polite" aria-label="火山肖像">
+        <div class="portrait-media" id="portrait-media"></div>
+        <div class="portrait-body">
+          <div class="portrait-kicker" id="portrait-kicker">HOLOCENE VOLCANO</div>
+          <h2 id="portrait-title">—</h2>
+          <p class="portrait-en" id="portrait-en"></p>
+          <div class="portrait-facts" id="portrait-facts"></div>
+          <div class="portrait-actions">
+            <button class="btn btn-primary" id="portrait-open" type="button">展开完整档案 →</button>
+            <button class="btn btn-ghost" id="portrait-locate" type="button">轨道飞抵</button>
+          </div>
+        </div>
+      </aside>
+
       <!-- 一键奇观直达胶囊坞（镜头+透镜+图层联合编排） -->
-      <div class="hotspot-bar" id="hotspot-bar" role="region" aria-label="行星火山奇观速达">
+      <div class="hotspot-bar only-observatory" id="hotspot-bar" role="region" aria-label="行星火山奇观速达">
         <span class="hotspot-kicker">奇观直达</span>
         <button type="button" class="hotspot-chip" data-hotspot="ring-of-fire" title="切换黑曜地幔透视 + 3D 海拔光柱 + 流光俯冲带">
           <i>◆</i>火环地幔透视
@@ -121,7 +161,7 @@
       </div>
 
       <!-- 左侧可收起火山探索抽屉 -->
-      <aside class="sidebar" id="sidebar" aria-label="火山列表">
+      <aside class="sidebar only-observatory" id="sidebar" aria-label="火山列表">
         <div class="sidebar-head">
           <label class="search">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -206,7 +246,7 @@
       </aside>
 
       <!-- 右侧火山档案与地球物理面板 -->
-      <section class="detail" id="detail" aria-hidden="true" aria-label="火山详情"></section>
+      <section class="detail only-observatory" id="detail" aria-hidden="true" aria-label="火山详情"></section>
 
       <!-- 模拟推演悬浮状态条 -->
       <div class="sim-banner" id="sim-banner" hidden role="status" aria-live="polite">
@@ -225,7 +265,7 @@
       </div>
 
       <!-- 空间化底部双层控制台（精简克制、主次分明） -->
-      <div class="bottom-dock" id="bottom-dock">
+      <div class="bottom-dock only-observatory" id="bottom-dock">
         <div class="timeline" id="timeline">
           <button class="timeline-play" id="timeline-play" type="button" aria-label="播放时间轴">▶</button>
           <div class="timeline-main">
