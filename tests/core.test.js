@@ -216,6 +216,23 @@ describe('数据一致性与边界修复', () => {
 });
 
 
+
+describe('Blender 火山体模型资产', () => {
+  it('77 座主要火山均有 GLB 模型与完整元数据', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../public/models/volcanoes/manifest.json', import.meta.url), 'utf8'));
+    expect(manifest.count).toBe(77);
+    expect(manifest.models.length).toBe(77);
+    for (const m of manifest.models) {
+      expect(m.id).toBeTruthy();
+      expect(m.file).toBe(`${m.id}.glb`);
+      expect(m.size).toBeGreaterThan(10000);
+      expect(m.triangles).toBeGreaterThan(1000);
+      expect(['strato', 'shield', 'caldera', 'cone', 'field', 'maar', 'dome']).toContain(m.morphology);
+      expect(readFileSync(new URL(`../public/models/volcanoes/${m.file}`, import.meta.url)).subarray(0, 4).toString()).toBe('glTF');
+    }
+  });
+});
+
 describe('岩浆工厂 · 成因推理机', () => {
   it('解析构造背景与地壳厚度', () => {
     const a = parseTectonic('Subduction zone / Continental crust (> 25 km)');

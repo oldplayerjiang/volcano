@@ -12,6 +12,7 @@ import { createAmbientAudio } from './audio.js';
 import { Chronicle, CHRONICLE_EVENTS } from './chronicle.js';
 import { petrogenesisGroups } from './petrology.js';
 import { tRegion, tType, formatActivityYear } from './i18n.js';
+import { openVolcanoModel, closeVolcanoModel, initVolcanoModelControls } from './volcanoModel.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -356,6 +357,9 @@ async function start() {
     setMode('observatory');
     if (portraitVolcano) ui.setDetailView('overview');
   });
+  document.getElementById('portrait-model')?.addEventListener('click', () => {
+    if (portraitVolcano) openVolcanoModel(portraitVolcano);
+  });
   document.getElementById('portrait-locate')?.addEventListener('click', () => {
     if (portraitVolcano) select(portraitVolcano, { distance: 1.7 });
   });
@@ -400,6 +404,7 @@ async function start() {
     }
   }
 
+  initVolcanoModelControls();
   setMode('cinema');
 
   function select(v, { detailView, distance } = {}) {
@@ -632,6 +637,7 @@ async function start() {
         ui.showToast('熔岩逃生结束 · 得分 <b>' + Math.floor(ev.score) + '</b> · 最高 <b>' + Math.floor(ev.best) + '</b>');
       }
     },
+    onModel: (v) => openVolcanoModel(v),
     onThemeSelect: (ids, themeId) => {
       if (!ids || !ids.length) return;
       ui._closeModal(document.getElementById('data-modal'));
@@ -922,7 +928,12 @@ async function start() {
       !document.getElementById('terrain-modal')?.hidden ||
       !document.getElementById('chronicle-modal')?.hidden ||
       !document.getElementById('game-modal')?.hidden ||
+      !document.getElementById('model-modal')?.hidden ||
       scrollStory?.active;
+    if (e.key === 'Escape' && !document.getElementById('model-modal')?.hidden) {
+      closeVolcanoModel();
+      return;
+    }
     if (presenting && !scrollStory?.active) {
       if (e.key === 'Escape') {
         setPresenting(false);

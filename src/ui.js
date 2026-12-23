@@ -119,6 +119,7 @@ export class UI {
     onChronicleAction,
     onThemeSelect,
     onHighlightGroup,
+    onModel,
     meta
   }) {
     this.list = list;
@@ -156,6 +157,7 @@ export class UI {
     this.onChronicleAction = onChronicleAction || (() => {});
     this.onThemeSelect = onThemeSelect || null;
     this.onHighlightGroup = onHighlightGroup || null;
+    this.onModel = onModel || null;
     this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
     this.loadDetails = loadDetails || (() => Promise.resolve({}));
@@ -467,6 +469,11 @@ export class UI {
       if (e.target.closest('[data-action="terrain"]')) {
         const v = this.list.find((x) => x.id === this.selectedId);
         if (v) this.onTerrain?.(v);
+        return;
+      }
+      if (e.target.closest('[data-action="model"]')) {
+        const v = this.list.find((x) => x.id === this.selectedId);
+        if (v) this.onModel?.(v);
         return;
       }
       if (e.target.closest('[data-action="archive"]')) {
@@ -1420,6 +1427,7 @@ export class UI {
           <div class="actions-primary">
             <button class="btn btn-primary" type="button" data-action="locate">轨道飞抵</button>
             <button class="btn btn-terrain" type="button" data-action="terrain">3D 真实地形</button>
+            <button class="btn btn-ghost" type="button" data-action="model">◈ 3D 火山体</button>
             <button class="btn ${hasArchive ? 'btn-gold' : 'btn-ghost'}" type="button" data-action="archive">${hasArchive ? '✦ 深度档案' : '深度档案'}</button>
           </div>
           <div class="actions-secondary">
