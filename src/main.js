@@ -339,6 +339,11 @@ async function start() {
     if (media) media.style.backgroundImage = photo ? `linear-gradient(180deg,transparent 40%,rgba(8,12,22,.9)),url("${photo}")` : '';
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
     set('portrait-kicker', (v.r ? (tRegion(v.r) + ' · ') : '') + 'HOLOCENE VOLCANO');
+    const featured = String(v.id) === '221080';
+    set('portrait-kicker', featured ? 'FEATURED SPECIMEN · 真实 DEM 写实标本' : (v.r ? (tRegion(v.r) + ' · ') : '') + 'HOLOCENE VOLCANO');
+    const modelBtn = document.getElementById('portrait-model');
+    if (modelBtn) { modelBtn.textContent = featured ? '◈ 打开写实标本' : '◈ 3D 火山体'; modelBtn.classList.toggle('is-featured', featured); }
+    portraitEl.classList.toggle('is-featured', featured);
     set('portrait-title', v.zh || v.n || '—');
     set('portrait-en', v.zh ? v.n : '');
     const facts = document.getElementById('portrait-facts');
@@ -349,6 +354,15 @@ async function start() {
     }
     portraitEl.hidden = false;
   }
+
+  function openSpecimenDirectly() {
+    const v = list.find((x) => String(x.id) === '221080');
+    if (!v) return;
+    select(v, { distance: 1.7 });
+    openVolcanoModel(v);
+  }
+  document.getElementById('btn-specimen')?.addEventListener('click', openSpecimenDirectly);
+  document.getElementById('btn-specimen-chip')?.addEventListener('click', openSpecimenDirectly);
 
   document.getElementById('btn-mode')?.addEventListener('click', () => {
     setMode(appMode === 'cinema' ? 'observatory' : 'cinema');
@@ -372,7 +386,8 @@ async function start() {
     video: () => document.getElementById('btn-video')?.click(),
     scroll: () => document.getElementById('btn-story-scroll')?.click(),
     quiz: () => document.getElementById('btn-quiz')?.click(),
-    game: () => document.getElementById('btn-game')?.click()
+    game: () => document.getElementById('btn-game')?.click(),
+    specimen: () => openSpecimenDirectly()
   };
   document.querySelectorAll('[data-rail]').forEach((btn) => {
     btn.addEventListener('click', () => {

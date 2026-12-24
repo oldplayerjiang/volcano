@@ -120,13 +120,49 @@ def geological_units(x, y, theta, u):
     dh -= 0.004 * gully * smoothstep(0.25, 0.55, u) * (1 - smoothstep(0.80, 0.96, u))
     return dh, (min(1.0, lava), min(1.0, scoria), min(1.0, sulfur), min(1.0, rope))
 
+# 真实 Copernicus GLO-30 DEM（Open-Meteo Elevation API 采样）
+DEM_PATH = os.path.join(ROOT, "public", "models", "specimens", "erta-dem.json")
+DEM_DATA = json.load(open(DEM_PATH, encoding="utf-8"))["points"] if os.path.exists(DEM_PATH) else []
+def _grid(name):
+    g = [[0.0] * 24 for _ in range(24)]
+    for p in DEM_DATA:
+        if p["g"] == name: g[p["j"]][p["i"]] = p["z"]
+    return g
+DEM_OUTER = _grid("outer")
+DEM_INNER = _grid("inner")
+
+def dem_height(lat, lon):
+    """双线性插值真实 DEM 高程（米）"""
+    if abs(lat - 13.601) <= 0.0249 and abs(lon - 40.666) <= 0.0249:
+        g, half = DEM_INNER, 0.025
+    else:
+        g, half = DEM_OUTER, 0.225
+    fx = (lon - (40.666 - half)) / (2 * half) * 23
+    fy = (lat - (13.601 - half)) / (2 * half) * 23
+    fx = max(0.0, min(22.999, fx)); fy = max(0.0, min(22.999, fy))
+    i, j = int(fx), int(fy)
+    tx, ty = fx - i, fy - j
+    a = g[j][i] * (1 - tx) + g[j][i + 1] * tx
+    b = g[j + 1][i] * (1 - tx) + g[j + 1][i + 1] * tx
+    return a * (1 - ty) + b * ty
+
 def terrain_height(x, y, theta=None):
     """严格按 GVP 形态构造尔塔阿雷地表（归一化半径 1.0 = 25 km）"""
     u = min(1.0, math.hypot(x, y) / BASE_R)
     if theta is None: theta = math.atan2(y, x)
-    # 50 km 宽盾状基底：低缓穹顶，从达纳基尔洼地隆起
-    h = 0.335 * pow(max(0.0, 1.0 - u), 0.72)
-    h += 0.012 * (1 - u * u)
+    # 宏观基底：真实 Copernicus GLO-30 DEM 高程（50 km 实测盾状形态）
+    h_gvp = 0.335 * pow(max(0.0, 1.0 - u), 0.72) + 0.012 * (1 - u * u)
+    if DEM_DATA:
+        z_real = dem_height(13.601 + y * 0.225, 40.666 + x * 0.225)
+        h_dem = max(0.0, min(1.02, (z_real + 107.0) / 691.0)) * 0.335
+        # 真实 DEM 提供中段山脊起伏；火口与边缘回归 GVP 精雕，消除外围邻近尖峰
+        edge_w = 1.0 - smoothstep(0.52, 0.82, u)
+        d_summit_blend = ellipse_dist(x, y, 0.0, 0.0, 0.205, 0.090, math.radians(32))
+        w_dem = smoothstep(1.05, 1.65, d_summit_blend) * edge_w
+        h_fused = h_dem * 0.52 + h_gvp * 0.48
+        h = h_fused * w_dem + h_gvp * (1.0 - w_dem)
+    else:
+        h = h_gvp
     # 山顶 0.7 x 1.6 km 椭圆破火山口（沿 Erta Ale 山链 NE-SW 走向，长宽比 2.29）
     d_summit = ellipse_dist(x, y, 0.0, 0.0, 0.205, 0.090, math.radians(32))
     rim = math.exp(-pow((d_summit - 1.0) / 0.16, 2)) * 0.042

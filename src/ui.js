@@ -1228,7 +1228,7 @@ export class UI {
         <span class="dot" style="background:${cls.color};color:${cls.color}"></span>
         <span class="item-main">
           <span class="item-row-top">
-            <span class="item-name">${esc(v.zh || v.n)}${v.zh ? `<small>${esc(v.n)}</small>` : ''}</span>
+            <span class="item-name">${esc(v.zh || v.n)}${String(v.id) === '221080' ? '<em class="item-specimen">写实标本</em>' : ''}${v.zh ? `<small>${esc(v.n)}</small>` : ''}</span>
             <span class="item-elev ${isSub ? 'is-sub' : ''}">${isFav ? '<em class="item-fav">★</em> ' : ''}${esc(elevLabel)}</span>
           </span>
           <span class="item-row-bot">

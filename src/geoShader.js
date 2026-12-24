@@ -23,6 +23,7 @@ const VERT_BODY = [
 const FRAG_HEAD = [
   "uniform sampler2D uBaseMap; uniform sampler2D uBaseNrm;",
   "uniform sampler2D uStrataMap; uniform sampler2D uCracksMap; uniform sampler2D uSaltMap;",
+  "uniform sampler2D uDemShade; uniform sampler2D uDemData;",
   "uniform float uTime;",
   "varying float vAO; varying vec4 vGeo; varying vec3 vWPos; varying vec3 vWNrm;",
   "vec3 triW(vec3 n){ vec3 w=pow(abs(normalize(n)),vec3(5.0)); return w/max(0.0001,w.x+w.y+w.z); }",
@@ -42,6 +43,10 @@ const FRAG_COLOR = [
   "float scoria = clamp(vGeo.g,0.0,1.0);",
   "float sulfur = clamp(vGeo.b,0.0,1.0);",
   "float rope = clamp(vGeo.a,0.0,1.0);",
+  "vec2 duv = vec2(vWPos.x*0.5+0.5, 0.5-vWPos.z*0.5);",
+  "float hill = texture2D(uDemShade,duv).r;",
+  "vec3 demData = texture2D(uDemData,duv).rgb;",
+  "scoria = max(scoria, smoothstep(0.22,0.72,demData.r)*0.32);",
   "vec3 base = basalt * (5.6 + vColor.r * 6.0) + vec3(0.045,0.036,0.030);",
   "base = mix(base, scoriaTex * vec3(3.6,2.2,1.5) + vec3(0.06,0.03,0.02), scoria * 0.65);",
   "vec3 crust = basalt * 2.6 + vec3(0.028,0.022,0.018) * (0.6 + 0.4*rope);",
@@ -49,6 +54,9 @@ const FRAG_COLOR = [
   "base = mix(base, vec3(0.72,0.55,0.14) * (0.72 + 0.28*basalt.r), sulfur * 0.72);",
   "float foot = 1.0 - smoothstep(0.005,0.085,vWPos.y);",
   "base = mix(base, salt * 2.6 + vec3(0.04,0.03,0.02), foot * 0.42);",
+  "base *= mix(0.88,1.16,hill) * mix(0.94,1.06,demData.g);",
+  "float craterWall = 1.0 - smoothstep(0.085,0.155,length(vWPos.xz));",
+  "base *= mix(1.0,0.24,craterWall);",
   "diffuseColor.rgb = base;"
 ].join("\n");
 

@@ -105,6 +105,7 @@
             </svg>
           </button>
           <button id="btn-glossary" class="icon-pill" type="button" aria-label="知识词典与快捷键" title="火山学词典与快捷键指南 (?)">?</button>
+          <button id="btn-specimen" class="btn btn-specimen" type="button" title="尔塔阿雷写实标本 · 真实 DEM 高程 + 摄影测量渲染 + 内外剖面">◈ 写实标本</button>
           <button id="btn-mode" class="mode-toggle" type="button" aria-pressed="false" title="切换影院 / 观测台布局 (Tab 键)">
             <span class="mode-icon" aria-hidden="true">◈</span>
             <span id="btn-mode-label">观测台</span>
@@ -120,6 +121,7 @@
         <button id="btn-insights-rail" class="chapter-item" type="button" data-rail="insights"><i>03</i><span>科学实验室</span></button>
         <button id="btn-video-rail" class="chapter-item" type="button" data-rail="video"><i>04</i><span>实拍影像</span></button>
         <button id="btn-story-scroll-rail" class="chapter-item" type="button" data-rail="scroll"><i>05</i><span>文明长卷</span></button>
+        <button id="btn-specimen-rail" class="chapter-item chapter-featured" type="button" data-rail="specimen"><i>06</i><span>写实标本</span></button>
         <span class="rail-sep" aria-hidden="true"></span>
         <button id="btn-quiz-rail" class="chapter-item chapter-mini" type="button" data-rail="quiz"><span>侦探</span></button>
         <button id="btn-game-rail" class="chapter-item chapter-mini" type="button" data-rail="game"><span>逃生</span></button>
@@ -144,6 +146,9 @@
       <!-- 一键奇观直达胶囊坞（镜头+透镜+图层联合编排） -->
       <div class="hotspot-bar only-observatory" id="hotspot-bar" role="region" aria-label="行星火山奇观速达">
         <span class="hotspot-kicker">奇观直达</span>
+        <button type="button" class="hotspot-chip is-featured" id="btn-specimen-chip" title="尔塔阿雷写实标本：真实 Copernicus DEM 高程 + 摄影测量渲染 + 内外剖面">
+          <i>◈</i>尔塔阿雷写实标本
+        </button>
         <button type="button" class="hotspot-chip" data-hotspot="ring-of-fire" title="切换黑曜地幔透视 + 3D 海拔光柱 + 流光俯冲带">
           <i>◆</i>火环地幔透视
         </button>
@@ -395,7 +400,7 @@
           <canvas id="specimen-cut-canvas" hidden></canvas>
           <div class="model-overlay-top">
             <div>
-              <div class="model-kicker">VOLCANIC SPECIMEN · REALTIME PHOTOREAL RENDER</div>
+              <div class="model-kicker">VOLCANIC SPECIMEN · REAL DEM + PHOTOGRAMMETRY</div>
               <h2 id="model-title">—</h2>
               <p id="model-subtitle"></p>
             </div>

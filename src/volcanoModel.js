@@ -175,7 +175,7 @@ function fillSpecs(v, specs) {
   const rows = [
     ['真实海拔', elev], ['火山类型', tType(v.t)], ['主要岩石', tRock(v.rock)],
     ['形态重建', isSpecimen ? '50 km 盾状 · 0.7×1.6 km 椭圆破火山口' : (MORPH_LABEL[specimenInfo?.morphology] || '程序化地形')],
-    ['渲染管线', isSpecimen ? 'PBR 微表面 · 顶点 AO · 实景环境 · 动态熔岩' : 'GVP 参数 · Blender 4.5 生成']
+    ['渲染管线', isSpecimen ? 'Copernicus GLO-30 DEM · 摄影测量着色 · 实拍纹理' : 'GVP 参数 · Blender 4.5 生成']
   ];
   specs.innerHTML = rows.map(([k, val]) => `<div><span>${k}</span><b>${esc(val)}</b></div>`).join('');
 }

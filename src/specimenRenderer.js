@@ -86,7 +86,7 @@ const LAVA_SHADER = {
     "  vec3 molten=mix(vec3(0.85,0.14,0.02),vec3(1.0,0.72,0.22),pow(heat,1.6));",
     "  float mask=smoothstep(0.18,0.78,heat);",
     "  vec3 col=mix(crust,molten,mask);",
-    "  gl_FragColor=vec4(col+molten*mask*1.45*pulse*uIntensity,1.0);",
+    "  gl_FragColor=vec4(col+molten*mask*0.85*pulse*uIntensity,1.0);",
     "}"
   ].join("\n")
 };
@@ -310,12 +310,14 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
   const isCut = mode === 'cut';
   const GLB = isCut ? GLB_CUT : GLB_FULL;
   const loader=new THREE.TextureLoader();
-  const [basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks] = await Promise.all([
+  const [basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks,demShade,demData] = await Promise.all([
     loadTex(loader,TEX+"basalt-albedo.png",14,true), loadTex(loader,TEX+"basalt-normal.png",28),
     loadTex(loader,TEX+"basalt-rough.png",14), loadTex(loader,TEX+"strata-albedo.png",1,true),
     loadTex(loader,TEX+"strata-normal.png",1), loadTex(loader,TEX+"salt-albedo.png",60,true),
     loadTex(loader,TEX+"salt-normal.png",60), loadTex(loader,TEX+"lava-photo.png",1,true),
-    loadTex(loader,TEX+"lava-cracks.png",1,true)
+    loadTex(loader,TEX+"lava-cracks.png",1,true),
+    loadTex(loader,TEX+"dem-hillshade.png",1,true),
+    loadTex(loader,TEX+"dem-slope.png",1,true)
   ]);
   const tex={basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks};
 
@@ -373,7 +375,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
     if (!o.isMesh) return;
     o.castShadow=true; o.receiveShadow=true;
     const name=o.name||"";
-    if (name==="LavaLakePhoto") { o.scale.set(1.22,1,1.22); o.material=lavaMat; return; }
+    if (name==="LavaLakePhoto") { o.scale.set(1.04,1,1.04); o.material=lavaMat; return; }
     if (/LavaFlow/.test(name)) {
       const m=new THREE.MeshStandardMaterial({ map:basaltAlbedo, normalMap:basaltNormal,
         normalScale:new THREE.Vector2(0.9,0.9), roughness:0.72,
@@ -412,7 +414,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
     injectGeologicalShader(m, {
       uBaseMap:{value:basaltAlbedo}, uBaseNrm:{value:basaltNormal},
       uStrataMap:{value:strataAlbedo}, uCracksMap:{value:lavaCracks},
-      uSaltMap:{value:saltAlbedo}, uTime:geoTime
+      uSaltMap:{value:saltAlbedo}, uDemShade:{value:demShade}, uDemData:{value:demData}, uTime:geoTime
     });
     o.material=m;
   });
@@ -434,7 +436,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
     lavaMat.uniforms.uTime.value=t; conduitMat.uniforms.uTime.value=t; steamMat.uniforms.uTime.value=t;
     steamMat.uniforms.uPixelRatio.value=Math.min(window.devicePixelRatio||1,2);
     film.uniforms.uTime.value=t;
-    lavaLight.intensity=0.40+0.10*Math.sin(t*1.7);
+    lavaLight.intensity=0.26+0.07*Math.sin(t*1.7);
     for (const m of glowMats) m.emissiveIntensity=1.45+0.25*Math.sin(t*1.3);
     controls.update(); composer.render();
   }
