@@ -11,6 +11,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { injectGeologicalShader } from "./geoShader.js";
 
 const BASE = import.meta.env.BASE_URL;
 const TEX = `${BASE}models/specimens/textures/`;
@@ -38,20 +39,29 @@ const FILM_SHADER = {
 };
 
 const SKY_SHADER = {
-  uniforms: { uSunDir: { value: new THREE.Vector3(-0.6,0.24,-0.76).normalize() } },
+  uniforms: { uSunDir: { value: new THREE.Vector3(-0.6,0.24,-0.76).normalize() }, uTime: { value: 0 } },
   vertexShader: "varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
   fragmentShader: [
-    "uniform vec3 uSunDir; varying vec3 vDir;",
+    "uniform vec3 uSunDir; uniform float uTime; varying vec3 vDir;",
+    "float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }",
+    "float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }",
+    "float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<5;i++){ v+=a*noise(p); p*=2.03; a*=0.5; } return v; }",
     "void main(){",
     "  vec3 d=normalize(vDir); float h=clamp(d.y,-0.2,1.0);",
-    "  vec3 horizon=vec3(0.62,0.42,0.32),mid=vec3(0.28,0.31,0.44),zenith=vec3(0.08,0.11,0.22);",
-    "  vec3 col=mix(horizon,mid,smoothstep(-0.02,0.22,h));",
-    "  col=mix(col,zenith,smoothstep(0.18,0.75,h));",
+    "  vec3 horizon=vec3(0.78,0.48,0.32),mid=vec3(0.36,0.32,0.40),zenith=vec3(0.07,0.10,0.22);",
+    "  vec3 col=mix(horizon,mid,smoothstep(-0.02,0.24,h));",
+    "  col=mix(col,zenith,smoothstep(0.18,0.78,h));",
     "  float sun=max(dot(d,normalize(uSunDir)),0.0);",
-    "  col+=vec3(1.0,0.62,0.32)*pow(sun,28.0)*0.55;",
-    "  col+=vec3(1.0,0.82,0.60)*pow(sun,650.0)*1.6;",
-    "  float band=sin(d.x*7.0+d.z*3.0)*sin(d.z*5.0-d.x*2.0);",
-    "  col+=vec3(0.18,0.13,0.14)*smoothstep(0.25,0.85,band)*smoothstep(0.0,0.12,h)*(1.0-smoothstep(0.28,0.55,h));",
+    "  col+=vec3(1.0,0.55,0.26)*pow(sun,10.0)*0.45;",
+    "  col+=vec3(1.0,0.70,0.40)*pow(sun,90.0)*0.75;",
+    "  col+=vec3(1.0,0.90,0.72)*pow(sun,900.0)*1.8;",
+    "  vec2 cuv=d.xz/max(0.08,h+0.18)*0.55;",
+    "  float c1=fbm(cuv+vec2(uTime*0.004,0.0));",
+    "  float c2=fbm(cuv*2.2-vec2(uTime*0.002,0.0));",
+    "  float cloud=smoothstep(0.48,0.78,c1*0.7+c2*0.3)*smoothstep(0.02,0.18,h)*(1.0-smoothstep(0.55,0.9,h));",
+    "  vec3 cc=mix(vec3(0.32,0.24,0.26),vec3(0.95,0.62,0.38),pow(sun,3.0));",
+    "  col=mix(col,cc,cloud*0.55);",
+    "  col=mix(col,vec3(0.62,0.42,0.32),(1.0-smoothstep(0.0,0.06,abs(h)))*0.35);",
     "  gl_FragColor=vec4(col,1.0);",
     "}"
   ].join("\n")
@@ -102,7 +112,7 @@ const STEAM_VS = [
   "  vec3 p=position; p.y+=life*0.62;",
   "  p.x+=sin(life*5.0+aSeed.z*6.28)*0.045*life+life*0.09;",
   "  p.z+=cos(life*4.0+aSeed.y*6.28)*0.035*life;",
-  "  vAlpha=sin(life*3.14159)*0.075*(1.0-life*0.35); vHeat=1.0-life;",
+  "  vAlpha=sin(life*3.14159)*0.045*(1.0-life*0.35); vHeat=1.0-life;",
   "  vec4 mv=modelViewMatrix*vec4(p,1.0);",
   "  gl_PointSize=(26.0+life*95.0)*uPixelRatio/max(0.5,-mv.z);",
   "  gl_Position=projectionMatrix*mv;",
@@ -112,7 +122,7 @@ const STEAM_FS = [
   "varying float vAlpha; varying float vHeat;",
   "void main(){",
   "  float d=length(gl_PointCoord-0.5);",
-  "  float a=smoothstep(0.5,0.05,d)*vAlpha;",
+  "  float a=exp(-d*d*11.0)*smoothstep(0.5,0.1,d)*vAlpha;",
   "  vec3 col=mix(vec3(0.52,0.48,0.46),vec3(0.92,0.48,0.22),pow(vHeat,2.0)*0.55);",
   "  gl_FragColor=vec4(col,a);",
   "}"
@@ -172,26 +182,35 @@ function buildEnvironment(scene, tex, groundY) {
     side: THREE.BackSide, depthWrite: false, fog: false
   }));
   scene.add(sky);
-  scene.fog = new THREE.FogExp2(0x6b574f, 0.11);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(24,96), new THREE.MeshStandardMaterial({
-    map: tex.saltAlbedo, normalMap: tex.saltNormal, normalScale: new THREE.Vector2(0.45,0.45),
-    roughness: 0.98, color: 0x9a8068
+  scene.fog = new THREE.FogExp2(0x7a5a4b, 0.095);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(26,96), new THREE.MeshStandardMaterial({
+    map: tex.saltAlbedo, normalMap: tex.saltNormal, normalScale: new THREE.Vector2(0.18,0.18),
+    roughness: 0.99, color: 0x9a8878
   }));
   ground.rotation.x = -Math.PI/2; ground.position.y = groundY; ground.receiveShadow = true;
   scene.add(ground);
-  const rv=[], ri=[], segs=96;
-  for (let i=0;i<=segs;i++) {
-    const a=i*Math.PI*2/segs, r=12.0;
-    const h=groundY+0.45+0.28*Math.sin(a*3+0.5)+0.18*Math.sin(a*7-1.2)+0.10*Math.cos(a*13);
-    rv.push(r*Math.cos(a),groundY,r*Math.sin(a), r*Math.cos(a),h,r*Math.sin(a));
+  // 三层阿法尔断崖剪影，随距离变淡融入热霾
+  const layers = [
+    { r: 8.5,  base: 0.24, amp: [0.20,0.13,0.07], color: 0x6b5147 },
+    { r: 11.5, base: 0.52, amp: [0.28,0.16,0.09], color: 0x5c4a48 },
+    { r: 15.0, base: 0.88, amp: [0.34,0.20,0.11], color: 0x4d4249 },
+  ];
+  const ridges = [];
+  for (const L of layers) {
+    const rv=[], ri=[], segs=120;
+    for (let i=0;i<=segs;i++) {
+      const a=i*Math.PI*2/segs;
+      const h=groundY+L.base+L.amp[0]*Math.sin(a*3+0.5)+L.amp[1]*Math.sin(a*7-1.2)+L.amp[2]*Math.cos(a*13);
+      rv.push(L.r*Math.cos(a),groundY,L.r*Math.sin(a), L.r*Math.cos(a),h,L.r*Math.sin(a));
+    }
+    for (let i=0;i<segs;i++){ const a=i*2; ri.push(a,a+1,a+3, a,a+3,a+2); }
+    const rg=new THREE.BufferGeometry();
+    rg.setAttribute("position", new THREE.Float32BufferAttribute(rv,3));
+    rg.setIndex(ri); rg.computeVertexNormals();
+    const mesh = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color:L.color, roughness:1, side:THREE.DoubleSide }));
+    scene.add(mesh); ridges.push(mesh);
   }
-  for (let i=0;i<segs;i++){ const a=i*2; ri.push(a,a+1,a+3, a,a+3,a+2); }
-  const rg=new THREE.BufferGeometry();
-  rg.setAttribute("position", new THREE.Float32BufferAttribute(rv,3));
-  rg.setIndex(ri); rg.computeVertexNormals();
-  const ridge=new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color:0x5b4944, roughness:1, side:THREE.DoubleSide }));
-  scene.add(ridge);
-  return { ground, ridge };
+  return { ground, sky, ridges };
 }
 
 function buildScree(scene, tex) {
@@ -210,11 +229,23 @@ function buildScree(scene, tex) {
     return 0.005+Math.max(0,y)*(1-smooth(0.90,1.0,u));
   };
   let kf=0, kc=0;
-  for (let i=0;i<N*5 && (kf<N||kc<N);i++) {
-    const bx=rand()*2-1, by=rand()*2-1, u=Math.hypot(bx,by);
+  for (let i=0;i<N*6 && (kf<N||kc<N);i++) {
+    const zone=rand(); let bx,by;
+    if (zone<0.38) { // 火口缘角砾堆积
+      const a=rand()*Math.PI*2, r=0.14+rand()*0.10;
+      bx=r*Math.cos(a); by=r*Math.sin(a);
+    } else if (zone<0.68) { // 熔岩流两侧天然堤
+      const ang0=[-78,-96,-62][Math.floor(rand()*3)]*Math.PI/180;
+      const u2=0.16+rand()*0.62, a=ang0+(rand()<0.5?-1:1)*(0.065+rand()*0.055);
+      bx=u2*Math.cos(a); by=u2*Math.sin(a);
+    } else if (zone<0.88) { // 坡脚倒石堆
+      const a=rand()*Math.PI*2, u2=0.72+rand()*0.24;
+      bx=u2*Math.cos(a); by=u2*Math.sin(a);
+    } else { bx=rand()*2-1; by=rand()*2-1; }
+    const u=Math.hypot(bx,by);
     if (u<0.10||u>0.96) continue;
     const th=Math.atan2(by,bx), inCut=th>0.558&&th<1.780;
-    const s=0.0012+Math.pow(rand(),3.0)*0.0052;
+    const s=(zone<0.38?0.0018:0.0010)+Math.pow(rand(),3.0)*0.0055;
     dummy.position.set(bx,h(bx,by)+s*0.35,-by);
     dummy.rotation.set(rand()*Math.PI,rand()*Math.PI,rand()*Math.PI);
     dummy.scale.set(s*(0.7+rand()*0.9),s*(0.35+rand()*0.55),s*(0.7+rand()*0.9));
@@ -227,18 +258,42 @@ function buildScree(scene, tex) {
   full.instanceMatrix.needsUpdate=cut.instanceMatrix.needsUpdate=true;
   if (full.instanceColor) full.instanceColor.needsUpdate=true;
   if (cut.instanceColor) cut.instanceColor.needsUpdate=true;
-  scene.add(full,cut);
-  return { full, cut };
+  // 硫磺与盐华晶簇：火口缘与北坡喷气孔带
+  const SN=340, sg=new THREE.OctahedronGeometry(1,0);
+  const sm=new THREE.MeshStandardMaterial({ color:0xd6b234, roughness:0.7, emissive:0x3a2400, emissiveIntensity:0.14 });
+  const sulfur=new THREE.InstancedMesh(sg,sm,SN);
+  sulfur.castShadow=true;
+  let ks=0;
+  for (let i=0;i<SN*4 && ks<SN;i++) {
+    let bx,by;
+    if (rand()<0.55) { const a=rand()*Math.PI*2, r=0.105+rand()*0.045; bx=r*Math.cos(a); by=r*Math.sin(a); }
+    else { bx=-0.14+rand()*0.30; by=0.04+rand()*0.06; }
+    const s=0.0012+rand()*0.0028;
+    dummy.position.set(bx,h(bx,by)+s*0.5,-by);
+    dummy.rotation.set(rand()*3,rand()*3,rand()*3);
+    dummy.scale.set(s,s*(0.8+rand()*1.4),s);
+    dummy.updateMatrix(); sulfur.setMatrixAt(ks++,dummy.matrix);
+  }
+  sulfur.count=ks; sulfur.instanceMatrix.needsUpdate=true;
+  scene.add(full,cut,sulfur);
+  return { full, cut, sulfur };
 }
 
 function buildSteam(scene) {
-  const N=340, pos=new Float32Array(N*3), seed=new Float32Array(N*3);
+  const N=720, pos=new Float32Array(N*3), seed=new Float32Array(N*3);
+  const sources=[
+    {x:0.015,y:0.29,z:0.012,s:0.06,h:0.85, w:0.34},
+    {x:-0.075,y:0.28,z:-0.042,s:0.04,h:0.15, w:0.24},
+    ...Array.from({length:6},(_,k)=>({x:-0.14+k*0.055,y:0.265,
+      z:-(0.055+(k%2)*0.03+0.02*Math.sin(k*2.1)),s:0.014,h:0.0,w:0.07}))
+  ];
   for (let i=0;i<N;i++){
-    const fromLake=i<N*0.65;
-    pos[i*3]=(fromLake?0.015:-0.075)+(Math.random()-0.5)*0.07;
-    pos[i*3+1]=0.29+Math.random()*0.02;
-    pos[i*3+2]=(fromLake?0.012:-0.042)+(Math.random()-0.5)*0.05;
-    seed[i*3]=Math.random(); seed[i*3+1]=Math.random(); seed[i*3+2]=Math.random();
+    let r=Math.random(), src=sources[sources.length-1];
+    for (const s of sources){ if (r<s.w){ src=s; break; } r-=s.w; }
+    pos[i*3]=src.x+(Math.random()-0.5)*src.s;
+    pos[i*3+1]=src.y+(Math.random()-0.5)*0.012;
+    pos[i*3+2]=src.z+(Math.random()-0.5)*src.s;
+    seed[i*3]=Math.random(); seed[i*3+1]=Math.random(); seed[i*3+2]=src.h;
   }
   const geo=new THREE.BufferGeometry();
   geo.setAttribute("position",new THREE.BufferAttribute(pos,3));
@@ -258,8 +313,8 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
   const [basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks] = await Promise.all([
     loadTex(loader,TEX+"basalt-albedo.png",14,true), loadTex(loader,TEX+"basalt-normal.png",28),
     loadTex(loader,TEX+"basalt-rough.png",14), loadTex(loader,TEX+"strata-albedo.png",1,true),
-    loadTex(loader,TEX+"strata-normal.png",1), loadTex(loader,TEX+"salt-albedo.png",18,true),
-    loadTex(loader,TEX+"salt-normal.png",18), loadTex(loader,TEX+"lava-photo.png",1,true),
+    loadTex(loader,TEX+"strata-normal.png",1), loadTex(loader,TEX+"salt-albedo.png",60,true),
+    loadTex(loader,TEX+"salt-normal.png",60), loadTex(loader,TEX+"lava-photo.png",1,true),
     loadTex(loader,TEX+"lava-cracks.png",1,true)
   ]);
   const tex={basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks};
@@ -267,7 +322,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:"high-performance"});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
   renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.08;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.18;
   renderer.outputColorSpace=THREE.SRGBColorSpace;
 
   const scene=new THREE.Scene();
@@ -278,6 +333,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
   controls.target.set(0,-0.04,0); controls.autoRotate=false; controls.autoRotateSpeed=0.45;
 
   const env=buildEnvironment(scene,tex,isCut?-0.61:0.0);
+  const skyUniforms=env.sky.material.uniforms;
   const scree=buildScree(scene,tex);
   (isCut?scree.cut:scree.full).visible=true;
   (isCut?scree.full:scree.cut).visible=false;
@@ -297,7 +353,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
 
   const composer=new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene,camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280,720),0.18,0.45,1.02));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280,720),0.24,0.52,0.96));
   composer.addPass(new OutputPass());
   const film=new ShaderPass(FILM_SHADER); composer.addPass(film);
 
@@ -311,6 +367,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
     uniforms:{ uCracks:{value:lavaCracks}, uTime:{value:0} },
     vertexShader:CONDUIT_SHADER.vertexShader, fragmentShader:CONDUIT_SHADER.fragmentShader, toneMapped:true
   });
+  const geoTime={value:0};
   const glowMats=[];
   model.traverse((o)=>{
     if (!o.isMesh) return;
@@ -348,10 +405,16 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
     if (name==="MuseumPlinth") {
       o.material=new THREE.MeshStandardMaterial({ color:0x1a1d26, roughness:0.65, metalness:0.15 }); return;
     }
-    const m=new THREE.MeshStandardMaterial({ map:basaltAlbedo, normalMap:basaltNormal,
-      normalScale:new THREE.Vector2(0.85,0.85), roughnessMap:basaltRough, roughness:0.95,
-      metalness:0.02, vertexColors:true });
-    computeAO(o.geometry); injectAO(m,true); o.material=m;
+    if (o.geometry.attributes.COLOR_1 && !o.geometry.attributes.geo1)
+      o.geometry.setAttribute("geo1", o.geometry.attributes.COLOR_1);
+    const m=new THREE.MeshStandardMaterial({ roughness:0.94, metalness:0.02, vertexColors:true });
+    computeAO(o.geometry);
+    injectGeologicalShader(m, {
+      uBaseMap:{value:basaltAlbedo}, uBaseNrm:{value:basaltNormal},
+      uStrataMap:{value:strataAlbedo}, uCracksMap:{value:lavaCracks},
+      uSaltMap:{value:saltAlbedo}, uTime:geoTime
+    });
+    o.material=m;
   });
   scene.add(model);
 
@@ -367,6 +430,7 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
   function render(){
     raf=requestAnimationFrame(render);
     const t=clock.getElapsedTime();
+    geoTime.value=t; skyUniforms.uTime.value=t;
     lavaMat.uniforms.uTime.value=t; conduitMat.uniforms.uTime.value=t; steamMat.uniforms.uTime.value=t;
     steamMat.uniforms.uPixelRatio.value=Math.min(window.devicePixelRatio||1,2);
     film.uniforms.uTime.value=t;
@@ -375,10 +439,21 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
     controls.update(); composer.render();
   }
   resize(); window.addEventListener("resize",resize); render();
-  if (!isCut) camera.position.set(0.88,0.56,-1.72);
-  else camera.position.set(1.0,0.55,-2.05);
+  const PRESETS = isCut ? {
+    standard: { p:[1.0,0.55,-2.05], t:[0,-0.04,0] },
+    horizon: { p:[1.25,0.30,-2.10], t:[0,0.04,0] },
+    crater: { p:[0.45,0.82,-0.62], t:[0,0.22,0] },
+    aerial: { p:[0.35,1.70,-0.95], t:[0,0,0] }
+  } : {
+    standard: { p:[0.88,0.56,-1.72], t:[0,-0.04,0] },
+    horizon: { p:[1.15,0.28,-1.85], t:[0,0.06,0] },
+    crater: { p:[0.45,0.82,-0.62], t:[0,0.22,0] },
+    aerial: { p:[0.35,1.65,-0.90], t:[0,0,0] }
+  };
+  camera.position.set(...PRESETS.standard.p);
   controls.update();
-  return { scene, camera, controls, renderer, model, mode,
+  return { scene, camera, controls, renderer, model, mode, presets: PRESETS,
+    setPreset:(name)=>{ const q=PRESETS[name]; if(q){ camera.position.set(...q.p); controls.target.set(...q.t); controls.update(); } },
     stop:()=>{ cancelAnimationFrame(raf); raf=0; },
     start:()=>{ if (!raf) render(); },
     setView:(p)=>{ camera.position.set(...p); controls.update(); } };

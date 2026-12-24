@@ -20,8 +20,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEX_DIR = os.path.join(ROOT, "public", "models", "specimens", "textures")
 OUT = os.path.join(ROOT, "public", "models", "specimens", "erta-ale.glb")
 
-RINGS = 200
-SECTORS = 340
+RINGS = 240
+SECTORS = 400
 CUT_START = math.radians(32.0)
 CUT_END = math.radians(102.0)
 BOTTOM = -0.56
@@ -76,6 +76,50 @@ def ellipse_dist(x, y, cx, cy, a, b, rot=0.0):
 def is_cut(theta):
     return CUT_START < theta < CUT_END
 
+def geological_units(x, y, theta, u):
+    """按地质单元逐处雕刻，返回 (高度增量, 材质权重 lava/scoria/sulfur/rope)"""
+    dh = 0.0
+    lava = scoria = sulfur = rope = 0.0
+    # 1. 中央坑火口内壁塌陷台阶 + 熔岩湖岸堤（levee）
+    d_lake = ellipse_dist(x, y, 0.015, -0.012, 0.105, 0.048, math.radians(32))
+    if d_lake < 1.75:
+        for r0, amp in [(1.02, 0.007), (1.18, 0.005), (1.36, 0.004)]:
+            dh += amp * math.exp(-pow((d_lake - r0) / 0.045, 2))
+        levee = math.exp(-pow((d_lake - 0.98) / 0.055, 2))
+        dh += 0.006 * levee * (0.7 + 0.3 * math.sin(theta * 11 + 1.2))
+        scoria = max(scoria, math.exp(-pow((d_lake - 1.22) / 0.22, 2)) * 0.65)
+        sulfur = max(sulfur, math.exp(-pow((d_lake - 1.05) / 0.10, 2)) * 0.5 * (0.5 + 0.5 * FBM2(x * 40, y * 40)))
+    # 2. 南缘熔岩流：绳状褶皱（pāhoehoe）+ 块状熔岩前锋（ʻaʻā）
+    for k, ang0 in enumerate([math.radians(-78), math.radians(-96), math.radians(-62)]):
+        d = math.atan2(math.sin(theta - ang0), math.cos(theta - ang0))
+        band = math.exp(-pow(d / (0.095 + k * 0.012), 2))
+        reach = smoothstep(0.10, 0.19, u) * (1.0 - smoothstep(0.58 + k * 0.06, 0.80, u))
+        rope_w = 0.5 + 0.5 * math.sin(u * 155 + k * 2.4 + FBM2(x * 16, y * 16) * 5.0)
+        flow = band * reach
+        dh += 0.0032 * flow * rope_w
+        front = math.exp(-pow((u - (0.64 + k * 0.06)) / 0.055, 2)) * band
+        dh += 0.008 * front * (FBM2(x * 55, y * 55) - 0.35)
+        lava = max(lava, flow * (0.55 + 0.45 * rope_w))
+        rope = max(rope, flow * rope_w)
+        scoria = max(scoria, front * 0.7)
+    # 3. 东南断层崖阶地
+    d_se = ellipse_dist(x, y, 0.30, -0.27, 0.25, 0.145, math.radians(38))
+    if 0.75 < d_se < 1.25:
+        terr = 0.5 + 0.5 * math.sin((d_se - 0.75) * math.pi * 6)
+        dh += 0.0045 * terr * math.exp(-pow((d_se - 1.0) / 0.18, 2))
+        scoria = max(scoria, math.exp(-pow((d_se - 1.0) / 0.14, 2)) * 0.4)
+    # 4. 北坡喷气孔锥与硫磺沉积带
+    for k in range(6):
+        cx = -0.14 + k * 0.055
+        cy = 0.055 + (k % 2) * 0.03 + 0.02 * math.sin(k * 2.1)
+        dist = math.hypot(x - cx, y - cy)
+        dh += 0.005 * math.exp(-pow(dist / 0.014, 2))
+        sulfur = max(sulfur, 0.8 * math.exp(-pow(dist / 0.032, 2)))
+    # 5. 放射状侵蚀沟（低坡）
+    gully = pow(abs(math.sin(18 * theta + 0.3 * math.sin(u * 6))), 5)
+    dh -= 0.004 * gully * smoothstep(0.25, 0.55, u) * (1 - smoothstep(0.80, 0.96, u))
+    return dh, (min(1.0, lava), min(1.0, scoria), min(1.0, sulfur), min(1.0, rope))
+
 def terrain_height(x, y, theta=None):
     """严格按 GVP 形态构造尔塔阿雷地表（归一化半径 1.0 = 25 km）"""
     u = min(1.0, math.hypot(x, y) / BASE_R)
@@ -116,6 +160,9 @@ def terrain_height(x, y, theta=None):
     n1 = (FBM(x * 5.5 + 7, y * 5.5 + 7) - 0.5) * 0.028
     n2 = (FBM2(x * 19 + 13, y * 19 + 13) - 0.5) * 0.008
     h += (n1 + n2) * smoothstep(0.02, 0.12, u) * (1.0 - smoothstep(0.86, 1.0, u))
+    # 地质单元逐处雕刻
+    dh, _ = geological_units(x, y, theta, u)
+    h += dh * smoothstep(0.02, 0.12, u) * (1.0 - smoothstep(0.90, 1.0, u))
     # 边缘平滑落地
     h *= 1.0 - smoothstep(0.90, 1.0, u)
     return 0.005 + max(0.0, h)
@@ -189,9 +236,9 @@ def build_surface(mat):
     total_ang = math.tau - (CUT_END - CUT_START)
     active_sectors = int(SECTORS * total_ang / math.tau)
     def theta_at(si): return CUT_END + si * total_ang / active_sectors
-    verts, uvs, cols = [], [], []
+    verts, uvs, cols, geo_cols = [], [], [], []
     h0 = terrain_height(0, 0)
-    verts.append((0, 0, h0)); uvs.append((0.5, 0.5)); cols.append((0.25,0.20,0.16,1))
+    verts.append((0, 0, h0)); uvs.append((0.5, 0.5)); cols.append((0.25,0.20,0.16,1)); geo_cols.append((0,0,0,0))
     for ri in range(1, RINGS + 1):
         u = ri / RINGS
         for si in range(active_sectors + 1):
@@ -216,6 +263,8 @@ def build_surface(mat):
             lava = surface_lava_mask(x, y, theta) * 0.28
             c = [c[i] * (1 - lava) + (0.42, 0.11, 0.02)[i] * lava for i in range(3)]
             cols.append((c[0], c[1], c[2], 1.0))
+            _, g = geological_units(x, y, theta, u)
+            geo_cols.append(g)
     faces = []
     stride = active_sectors + 1
     for si in range(active_sectors):
@@ -225,7 +274,14 @@ def build_surface(mat):
         b = 1 + ri * stride
         for si in range(active_sectors):
             faces.append((a + si, b + si, b + si + 1, a + si + 1))
-    return create_mesh("VolcanoSurface", verts, faces, mat, uvs, cols)
+    obj = create_mesh("VolcanoSurface", verts, faces, mat, uvs, cols)
+    # 第二顶点色层 Col1：r=熔岩冷却壳 g=氧化火山渣 b=硫磺盐华 a=绳状褶皱
+    cl2 = obj.data.color_attributes.new(name="Col1", type="FLOAT_COLOR", domain="CORNER")
+    for poly in obj.data.polygons:
+        for li in poly.loop_indices:
+            vi = obj.data.loops[li].vertex_index
+            cl2.data[li].color = geo_cols[vi]
+    return obj
 
 def strata_color(depth, x, y):
     """10 层精细地质剖面：阿法尔裂谷玄武岩流/火山碎屑/沉积互层 + 过渡型地壳"""
@@ -429,6 +485,12 @@ def main():
     lava_cracks = os.path.join(TEX_DIR, "lava-cracks.png")
 
     mat_surface = new_material("BasaltShieldSurface", vertex_color=True, rough=0.88)
+    # 显式引用 Col1，确保 glTF 导出器写入 COLOR_1 属性
+    nt = mat_surface.node_tree
+    vcol1 = nt.nodes.new("ShaderNodeVertexColor"); vcol1.layer_name = "Col1"
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(vcol1.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Red"], nt.nodes.get("Principled BSDF").inputs["Roughness"])
     mat_strata = new_material("GeologicalStrata", vertex_color=True, rough=0.96)
     mat_lake = new_material("LavaLakeRealPhoto", tex=lava_photo, emit_tex=lava_emit, estr=3.2, rough=0.45)
     mat_flow = new_material("LavaFlowCracks", tex=lava_cracks, emit_tex=lava_cracks, estr=2.2, rough=0.55)

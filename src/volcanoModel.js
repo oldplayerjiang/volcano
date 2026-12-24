@@ -46,6 +46,9 @@ let isSpecimen = false;
 let specimenMode = 'full';
 let hotspots = [];
 let activeHotspot = null;
+let presetIdx = 0;
+const PRESET_ORDER = ['horizon', 'crater', 'aerial', 'standard'];
+const PRESET_LABEL = { horizon: '地平线', crater: '火口特写', aerial: '航拍', standard: '标准' };
 
 function activeSpecimen() {
   return specimenMode === 'cut' ? specimenCut : specimenFull;
@@ -198,6 +201,9 @@ async function showSpecimen(v, loading) {
   fillSpecs(v, document.getElementById('model-specs'));
   buildHotspotDom();
   document.getElementById('model-note').hidden = true;
+  presetIdx = 0;
+  const vbtn = document.getElementById('model-view-top');
+  if (vbtn) vbtn.textContent = '视角：地平线';
   document.getElementById('model-toggle-cut')?.toggleAttribute('hidden', false);
   document.getElementById('model-view-cut')?.toggleAttribute('hidden', specimenMode !== 'cut');
   document.getElementById('model-view-top')?.toggleAttribute('hidden', false);
@@ -278,7 +284,16 @@ export function initVolcanoModelControls() {
   });
   document.getElementById('model-reset')?.addEventListener('click', () => setView('reset'));
   document.getElementById('model-view-cut')?.addEventListener('click', () => setView('exterior'));
-  document.getElementById('model-view-top')?.addEventListener('click', () => setView('top'));
+  document.getElementById('model-view-top')?.addEventListener('click', () => {
+    if (!isSpecimen) return;
+    const inst = activeSpecimen();
+    if (!inst?.presets) return;
+    presetIdx = (presetIdx + 1) % PRESET_ORDER.length;
+    const key = PRESET_ORDER[presetIdx];
+    inst.setPreset(key);
+    const btn = document.getElementById('model-view-top');
+    if (btn) btn.textContent = `视角：${PRESET_LABEL[key]}`;
+  });
   document.getElementById('model-toggle-cut')?.addEventListener('click', () => {
     if (currentVolcano) {
       specimenMode = specimenMode === 'full' ? 'cut' : 'full';
