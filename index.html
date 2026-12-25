@@ -94,7 +94,7 @@
             ✦ 随机奇遇
           </button>
           <button id="btn-quiz" class="btn btn-ghost only-observatory" type="button" title="火山侦探线索推理挑战">侦探</button>
-          <button id="btn-game" class="btn btn-ghost only-observatory" type="button" title="熔岩逃生街机小游戏">逃生</button>
+          <button id="btn-game" class="btn btn-ghost only-observatory" type="button" title="火脉观测站互动实验室：应急指挥推演 + 熔岩逃生">实验室</button>
           <button id="btn-passport" class="btn btn-ghost btn-passport-pill" type="button" title="我的探索足迹与成就徽章">
             <span>护照</span>
             <em id="passport-lvl-badge">Lv.1</em>
@@ -124,7 +124,7 @@
         <button id="btn-specimen-rail" class="chapter-item chapter-featured" type="button" data-rail="specimen"><i>06</i><span>写实标本</span></button>
         <span class="rail-sep" aria-hidden="true"></span>
         <button id="btn-quiz-rail" class="chapter-item chapter-mini" type="button" data-rail="quiz"><span>侦探</span></button>
-        <button id="btn-game-rail" class="chapter-item chapter-mini" type="button" data-rail="game"><span>逃生</span></button>
+        <button id="btn-game-rail" class="chapter-item chapter-mini" type="button" data-rail="game"><span>实验室</span></button>
       </nav>
 
       <!-- 影院模式：火山肖像卡 -->
@@ -495,30 +495,53 @@
       </div>
 
       <div class="data-modal game-modal" id="game-modal" hidden>
-        <div class="data-dialog game-dialog" role="dialog" aria-modal="true" aria-label="熔岩逃生小游戏">
+        <div class="data-dialog game-dialog" role="dialog" aria-modal="true" aria-label="火脉观测站互动实验室">
           <header class="data-head">
             <div>
-              <span class="data-badge">LAVA RUN · 熔岩逃生</span>
-              <h2>躲避火山弹，收集科考样本</h2>
-              <p>← → / A D 或按住屏幕左右拖动；接住蓝色样本累积连击，撞上熔岩弹会损失生命</p>
+              <span class="data-badge" id="game-badge">ERUPTION COMMAND · 火山应急指挥推演</span>
+              <h2 id="game-heading">火脉急报 · 观测站互动实验室</h2>
+              <p id="game-intro">从微震预警到熔岩漫流，在等高线地形图上调度疏散、导流屏障与测震网</p>
             </div>
             <button class="icon-btn" id="game-close" type="button" aria-label="关闭">×</button>
           </header>
-          <div class="game-hud" aria-live="polite">
+          <div class="game-tabs" role="tablist">
+            <button class="game-tab is-active" id="game-tab-command" type="button" role="tab" aria-selected="true" data-game-mode="command">◈ 火脉急报 <small>应急指挥推演</small></button>
+            <button class="game-tab" id="game-tab-run" type="button" role="tab" aria-selected="false" data-game-mode="run">⚡ 熔岩逃生 <small>街机逃生</small></button>
+            <span class="game-tabs-note" id="game-tabs-note">1 / 2 / 3 切换工具 · 点击地图执行 · 空格暂停 · F 加速</span>
+          </div>
+          <div class="game-hud cmd-hud" id="cmd-hud" aria-live="polite">
+            <div class="game-hud-item"><span>喷发阶段</span><b id="cmd-phase">平静期</b></div>
+            <div class="game-hud-item"><span>预警等级</span><b id="cmd-alert">绿色 · 正常</b></div>
+            <div class="game-hud-item"><span>安全撤离</span><b id="cmd-saved">0 / 1880</b></div>
+            <div class="game-hud-item"><span>应急经费</span><b id="cmd-budget">120</b></div>
+            <div class="game-hud-item"><span>科研数据</span><b id="cmd-science">0</b></div>
+            <div class="game-hud-item"><span>得分</span><b id="cmd-score">0</b></div>
+            <div class="game-hud-item"><span>最高</span><b id="cmd-best">0</b></div>
+          </div>
+          <div class="cmd-bar" id="cmd-bar">
+            <button class="cmd-tool is-active" id="cmd-tool-evacuate" type="button" data-tool="evacuate"><i>1</i>疏散聚落 <em>25</em></button>
+            <button class="cmd-tool" id="cmd-tool-barrier" type="button" data-tool="barrier"><i>2</i>导流屏障 <em>18</em></button>
+            <button class="cmd-tool" id="cmd-tool-sensor" type="button" data-tool="sensor"><i>3</i>测震站点 <em>30</em></button>
+            <span class="cmd-bar-spacer"></span>
+            <button class="btn btn-ghost" id="cmd-pause" type="button">暂停</button>
+            <button class="btn btn-ghost" id="cmd-speed" type="button">1× 速度</button>
+          </div>
+          <div class="game-hud run-hud" id="game-hud" aria-live="polite">
             <div class="game-hud-item"><span>生命</span><b id="game-lives">♥♥♥</b></div>
             <div class="game-hud-item"><span>得分</span><b id="game-score">0</b></div>
             <div class="game-hud-item"><span>连击</span><b id="game-combo">—</b></div>
             <div class="game-hud-item"><span>最高</span><b id="game-best">0</b></div>
           </div>
           <div class="game-stage" id="game-stage">
-            <canvas id="game-canvas" width="760" height="460" aria-label="熔岩逃生游戏画面"></canvas>
+            <canvas id="cmd-canvas" width="960" height="600" aria-label="火脉急报等高线推演地图"></canvas>
+            <canvas id="game-canvas" width="760" height="460" aria-label="熔岩逃生游戏画面" hidden></canvas>
             <div class="game-overlay" id="game-overlay">
               <div class="game-overlay-card">
                 <span class="game-overlay-kicker" id="game-overlay-kicker">观测任务 01</span>
-                <h3 id="game-overlay-title">熔岩逃生</h3>
-                <p id="game-overlay-desc">在火山喷发区驾驶观测车，接住科考样本、避开坠落的火山弹。坚持越久，威胁等级越高。</p>
-                <button class="btn btn-primary game-start" id="game-start" type="button">开始逃生</button>
-                <p class="game-overlay-hint">空格 / 回车开始 · ← → 或 A D 移动 · 也可按住画面拖动</p>
+                <h3 id="game-overlay-title">火脉急报</h3>
+                <p id="game-overlay-desc">从微震预警到熔岩漫流，在等高线地形图上调度疏散、导流屏障与测震网。</p>
+                <button class="btn btn-primary game-start" id="game-start" type="button">开始推演</button>
+                <p class="game-overlay-hint" id="game-overlay-hint">1 / 2 / 3 切换工具 · 点击地图执行 · 空格暂停 · F 加速</p>
               </div>
             </div>
           </div>

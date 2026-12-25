@@ -13,6 +13,7 @@ import { CHRONICLE_EVENTS, Chronicle } from '../src/chronicle.js';
 import { magmaFingerprint, petrogenesisGroups, parseTectonic } from '../src/petrology.js';
 import { buildThemes, THEME_DEFS } from '../src/themes.js';
 import { isSpecimenId, SPECIMEN_IDS } from '../src/specimenRenderer.js';
+import { SIM, createSimState, stepSim, applyAction, siteAt, alertLevel } from '../src/commandSim.js';
 
 describe('坐标工具', () => {
   it('同一点距离为零', () => {
@@ -465,5 +466,101 @@ describe('标本资源治理', () => {
   it('弹窗只有一个标本画布，避免多 WebGL 上下文累积', () => {
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     expect(html.match(/id="specimen[^"]*-canvas"/g) || []).toEqual(['id="specimen-canvas"']);
+  });
+});
+
+describe('火脉急报 · 应急指挥推演', () => {
+  const fixed = () => 0.5;
+
+  it('地形高程呈盾状锥体，海岸归零', () => {
+    const s = createSimState(fixed);
+    const at = (x, y) => s.elevation[y * SIM.w + x];
+    expect(at(SIM.cx, SIM.cy)).toBeGreaterThan(at(32, 20));
+    expect(at(32, 20)).toBeGreaterThan(at(2, 2));
+    expect(at(0, 0)).toBe(0);
+    expect(s.sites.length).toBe(5);
+    expect(s.sites.reduce((a, x) => a + x.population, 0)).toBe(1880);
+  });
+
+  it('阶段按序推进，预警等级随之升高', () => {
+    const s = createSimState(fixed);
+    s.status = 'playing';
+    const phases = [];
+    for (let i = 0; i < 700; i += 1) {
+      for (const ev of stepSim(s, 0.05)) if (ev.type === 'phase') phases.push(ev.id);
+    }
+    expect(phases.slice(0, 3)).toEqual(['unrest', 'fissure', 'paroxysm']);
+    expect(alertLevel(s)).toBe(4);
+  });
+
+  it('应急动作校验经费、海域与部署上限', () => {
+    const s = createSimState(fixed);
+    s.status = 'playing';
+    expect(applyAction(s, { type: 'sensor', x: 0, y: 0 }).reason).toBe('bounds');
+    expect(applyAction(s, { type: 'sensor', x: 3, y: 3 }).reason).toBe('sea');
+    expect(applyAction(s, { type: 'sensor', x: 44, y: 24 }).ok).toBe(true);
+    expect(applyAction(s, { type: 'sensor', x: 46, y: 25 }).reason).toBe('near');
+    expect(applyAction(s, { type: 'barrier', x: 55, y: 43 }).ok).toBe(true);
+    expect(applyAction(s, { type: 'barrier', x: 55, y: 43 }).reason).toBe('occupied');
+    s.budget = 0;
+    expect(applyAction(s, { type: 'evacuate', siteId: 'south' }).reason).toBe('budget');
+  });
+
+  it('疏散令在规定时间内完成并保护人口', () => {
+    const s = createSimState(fixed);
+    s.status = 'playing';
+    const site = siteAt(s, 56, 46);
+    expect(site.id).toBe('south');
+    expect(applyAction(s, { type: 'evacuate', siteId: 'south' }).ok).toBe(true);
+    for (let i = 0; i < 130; i += 1) stepSim(s, 0.05);
+    expect(site.evacuated).toBe(true);
+    expect(site.damaged).toBe(false);
+  });
+
+  it('不干预时熔岩扩散并造成伤亡，合理调度可达零伤亡', () => {
+    const idle = createSimState(fixed);
+    idle.status = 'playing';
+    for (let i = 0; i < 1500 && idle.status === 'playing'; i += 1) stepSim(idle, 0.05);
+    expect(idle.casualties).toBeGreaterThan(0);
+    expect(idle.grade).toBe('C');
+
+    const play = createSimState(fixed);
+    play.status = 'playing';
+    const plan = [
+      [0, { type: 'sensor', x: 44, y: 24 }],
+      [1, { type: 'evacuate', siteId: 'south' }],
+      [2, { type: 'evacuate', siteId: 'north' }],
+      [8, { type: 'barrier', x: 55, y: 43 }],
+      [9, { type: 'barrier', x: 45, y: 21 }],
+      [14, { type: 'evacuate', siteId: 'east' }],
+      [20, { type: 'evacuate', siteId: 'west' }]
+    ];
+    let p = 0;
+    for (let i = 0; i < 1500 && play.status === 'playing'; i += 1) {
+      if (p < plan.length && play.time >= plan[p][0]) { applyAction(play, plan[p][1]); p += 1; }
+      stepSim(play, 0.05);
+    }
+    expect(play.casualties).toBe(0);
+    expect(play.score).toBeGreaterThan(idle.score);
+    expect(play.grade).toBe('S');
+  });
+
+  it('熔岩逃生保留冲刺、护盾与波次机制', () => {
+    const s = createGameState(fixed);
+    s.status = 'playing';
+    const ev = stepGame(s, 0.02, { dash: true });
+    expect(ev.some((e) => e.type === 'dash')).toBe(true);
+    expect(s.dashTimer).toBeGreaterThan(0);
+    expect(s.dashCooldown).toBeGreaterThan(0);
+    s.hazards.push({ x: s.playerX, y: 400, r: 14, vy: 100, drift: 0, rot: 0 });
+    const ev2 = stepGame(s, 0.02, {});
+    expect(ev2.some((e) => e.type === 'dodge')).toBe(true);
+    expect(s.lives).toBe(3);
+    s.dashTimer = 0;
+    s.shield = 1;
+    s.hazards.push({ x: s.playerX, y: 400, r: 14, vy: 100, drift: 0, rot: 0 });
+    expect(stepGame(s, 0.02, {}).some((e) => e.type === 'shield')).toBe(true);
+    expect(s.lives).toBe(3);
+    expect(s.shield).toBe(0);
   });
 });

@@ -31,6 +31,7 @@ import { VEI_SPECS, getWindBelt, buildTectonicSvg } from './geophysics.js';
 import { magmaFingerprint, petrogenesisGroups } from './petrology.js';
 import { buildThemes } from './themes.js';
 import { LavaRunGame } from './game.js';
+import { CommandGame } from './commandGame.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -292,7 +293,29 @@ export class UI {
       },
       getAudio: () => this.getAudio?.(),
       reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
-      onEvent: (ev) => this._onGameEvent(ev)
+      onEvent: (ev) => this._onGameEvent(ev, 'run')
+    });
+    this.gameMode = 'command';
+    this.commandGame = new CommandGame({
+      canvas: document.getElementById('cmd-canvas'),
+      hud: {
+        phase: document.getElementById('cmd-phase'),
+        alert: document.getElementById('cmd-alert'),
+        saved: document.getElementById('cmd-saved'),
+        budget: document.getElementById('cmd-budget'),
+        science: document.getElementById('cmd-science'),
+        score: document.getElementById('cmd-score'),
+        best: document.getElementById('cmd-best')
+      },
+      overlay: {
+        root: this.el.gameOverlay,
+        kicker: this.el.gameKicker,
+        title: this.el.gameOverlayTitle,
+        desc: this.el.gameOverlayDesc,
+        start: this.el.gameStart
+      },
+      getAudio: () => this.getAudio?.(),
+      onEvent: (ev) => this._onGameEvent(ev, 'command')
     });
     this.el.detail.inert = true; // 初始详情面板离屏
     this._syncSidebarInert();
@@ -615,6 +638,20 @@ export class UI {
     document.getElementById('btn-quiz')?.addEventListener('click', () => this.openQuiz());
     document.getElementById('btn-game')?.addEventListener('click', () => this.openGame());
     document.getElementById('game-close')?.addEventListener('click', () => this.closeGame());
+    document.querySelectorAll('[data-game-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => this._setGameMode(btn.dataset.gameMode));
+    });
+    document.querySelectorAll('[data-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.commandGame?.setTool(btn.dataset.tool);
+        document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+    });
+    document.getElementById('cmd-pause')?.addEventListener('click', () => this.commandGame?.togglePause());
+    document.getElementById('cmd-speed')?.addEventListener('click', (e) => {
+      this.commandGame?.toggleSpeed();
+      e.currentTarget.textContent = (this.commandGame?.state.speed || 1) + '× 速度';
+    });
     document.getElementById('btn-chronicle')?.addEventListener('click', () => this.onChronicleAction({ type: 'open' }));
     document.getElementById('chronicle-close')?.addEventListener('click', () => this.onChronicleAction({ type: 'close' }));
     document.getElementById('chronicle-prev')?.addEventListener('click', () => this.onChronicleAction({ type: 'prev' }));
@@ -627,7 +664,7 @@ export class UI {
     document.querySelectorAll('[data-speed]').forEach((btn) => {
       btn.addEventListener('click', () => this.onChronicleAction({ type: 'speed', speed: Number(btn.dataset.speed) }));
     });
-    this.el.gameStart?.addEventListener('click', () => this.game?.start());
+    this.el.gameStart?.addEventListener('click', () => this._activeGame()?.start());
     this.el.gameOverlay?.addEventListener('click', (e) => { if (e.target === this.el.gameOverlay) this.game?.start(); });
     document.getElementById('btn-passport')?.addEventListener('click', () => this.openPassport());
     document.getElementById('btn-report')?.addEventListener('click', async () => {
@@ -1839,9 +1876,60 @@ export class UI {
     });
   }
 
-  /* ---------- 熔岩逃生小游戏 ---------- */
+  /* ---------- 火脉观测站 · 双模式互动实验室 ---------- */
 
-  openGame() {
+  _activeGame() {
+    return this.gameMode === 'command' ? this.commandGame : this.game;
+  }
+
+  _setGameMode(mode) {
+    if (mode !== 'command' && mode !== 'run') return;
+    this.gameMode = mode;
+    const isCmd = mode === 'command';
+    this.game?.deactivate();
+    this.commandGame?.deactivate();
+    document.querySelectorAll('[data-game-mode]').forEach((b) => {
+      const on = b.dataset.gameMode === mode;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    document.getElementById('cmd-hud')?.toggleAttribute('hidden', !isCmd);
+    document.getElementById('cmd-bar')?.toggleAttribute('hidden', !isCmd);
+    document.getElementById('cmd-canvas')?.toggleAttribute('hidden', !isCmd);
+    document.getElementById('game-hud')?.toggleAttribute('hidden', isCmd);
+    document.getElementById('game-canvas')?.toggleAttribute('hidden', isCmd);
+    const badge = document.getElementById('game-badge');
+    const heading = document.getElementById('game-heading');
+    const intro = document.getElementById('game-intro');
+    const hint = document.getElementById('game-overlay-hint');
+    const note = document.getElementById('game-tabs-note');
+    if (note) note.textContent = isCmd
+      ? '1 / 2 / 3 切换工具 · 点击地图执行 · 空格暂停 · F 加速'
+      : '← → / A D 移动 · Shift 冲刺 · 接住补给 · 空格开始';
+    if (isCmd) {
+      if (badge) badge.textContent = 'ERUPTION COMMAND · 火山应急指挥推演';
+      if (heading) heading.textContent = '火脉急报 · 观测站互动实验室';
+      if (intro) intro.textContent = '从微震预警到熔岩漫流，在等高线地形图上调度疏散、导流屏障与测震网';
+      if (hint) hint.textContent = '1 / 2 / 3 切换工具 · 点击地图执行 · 空格暂停 · F 加速';
+      this.commandGame?._showOverlay('ready');
+    } else {
+      if (badge) badge.textContent = 'LAVA RUN · 熔岩逃生街机';
+      if (heading) heading.textContent = '熔岩逃生 · 观测站互动实验室';
+      if (intro) intro.textContent = '预警落点、Shift 冲刺闪避弹道火山弹，收集样本、电池与热盾';
+      if (hint) hint.textContent = '空格 / 回车开始 · ← → 或 A D 移动 · Shift 冲刺 · 也可按住画面拖动';
+      this.game?._showOverlay('ready');
+    }
+    const active = isCmd ? this.commandGame : this.game;
+    if (!this.el.gameModal?.hidden) active?.activate();
+    this.el.gameStart?.focus({ preventScroll: true });
+    if (this.el.gameModal) {
+      this.el.gameModal.scrollTop = 0;
+      const dlg = this.el.gameModal.querySelector('.game-dialog');
+      if (dlg) dlg.scrollTop = 0;
+    }
+  }
+
+  openGame(mode) {
     const el = this.el;
     if (!el.gameModal) return;
     // 与其它弹窗互斥，避免输入/焦点冲突
@@ -1851,23 +1939,29 @@ export class UI {
     if (el.quizModal && !el.quizModal.hidden) this._closeModal(el.quizModal);
     this._trackModalFocus(el.gameModal);
     el.gameModal.hidden = false;
-    this.game._showOverlay('ready');
-    this.game.activate();
-    this.el.gameStart?.focus();
+    this._setGameMode(mode || this.gameMode || 'command');
   }
 
   closeGame() {
     const el = this.el;
     if (!el.gameModal || el.gameModal.hidden) return;
     this.game?.deactivate();
+    this.commandGame?.deactivate();
     this._closeModal(el.gameModal);
   }
 
-  _onGameEvent(ev) {
+  _onGameEvent(ev, source = 'run') {
+    const inst = source === 'command' ? this.commandGame : this.game;
     if (ev.type === 'playing') {
-      this.game?._hideOverlay();
+      inst?._hideOverlay();
     } else if (ev.type === 'over') {
-      this.game?._showOverlay('over', ev);
+      inst?._showOverlay('over', ev);
+    } else if (ev.type === 'tool' && source === 'command') {
+      document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('is-active', b.dataset.tool === ev.tool));
+    }
+    if (source === 'command') {
+      const sp = document.getElementById('cmd-speed');
+      if (sp) sp.textContent = (this.commandGame?.state.speed || 1) + '× 速度';
     }
     this.onGameEvent?.(ev);
   }

@@ -4609,10 +4609,38 @@ body.is-presenting .orbital-telemetry {
 }
 
 /* ============================================================
- * 熔岩逃生（LAVA RUN）街机小游戏
+ * 火脉观测站 · 双模式互动实验室
  * ============================================================ */
-.game-dialog { width: min(820px, 100%); }
-.game-modal .data-head { padding-bottom: 14px; }
+.game-dialog { width: min(1040px, 100%); }
+.game-tabs { display: flex; align-items: center; gap: 8px; padding: 0 20px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.game-tab { display: inline-flex; align-items: baseline; gap: 7px; padding: 8px 15px; border-radius: 999px; border: 1px solid var(--border); background: rgba(12,18,30,0.5); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; transition: all .18s; }
+.game-tab small { font-size: 10px; font-weight: 400; opacity: 0.7; }
+.game-tab:hover { border-color: rgba(255,148,76,0.5); color: var(--text); }
+.game-tab.is-active { border-color: rgba(255,148,76,0.72); background: linear-gradient(135deg, rgba(255,112,46,0.25), rgba(180,52,28,0.16)); color: #ffe0b8; box-shadow: 0 0 16px rgba(255,104,48,0.14); }
+.game-tabs-note { margin-left: auto; font-size: 10px; letter-spacing: 0.04em; color: var(--muted); }
+.game-hud.cmd-hud { grid-template-columns: repeat(7, 1fr); }
+.cmd-hud .game-hud-item b { font-size: 14px; }
+.cmd-hud .game-hud-item:nth-child(1) b { color: #ffd3a0; }
+.cmd-hud .game-hud-item:nth-child(2) b { color: #ffb454; }
+.cmd-hud .game-hud-item:nth-child(3) b { color: #8ef0c0; }
+.cmd-hud .game-hud-item:nth-child(4) b { color: #7fe6ff; }
+.cmd-hud .game-hud-item:nth-child(5) b { color: #a6b7ff; }
+.cmd-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px; background: rgba(4,8,16,0.36); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.cmd-tool { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: rgba(12,18,30,0.62); color: var(--text); font-size: 11.5px; cursor: pointer; transition: all .16s; }
+.cmd-tool i { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; background: rgba(255,255,255,0.09); font-style: normal; font-size: 10px; }
+.cmd-tool em { font-style: normal; font-size: 10px; color: #7fe6ff; opacity: 0.85; }
+.cmd-tool:hover { border-color: rgba(127,230,255,0.5); }
+.cmd-tool.is-active { border-color: rgba(127,230,255,0.78); background: rgba(127,230,255,0.14); box-shadow: 0 0 12px rgba(127,230,255,0.14); }
+.cmd-bar-spacer { flex: 1; }
+.cmd-bar .btn { font-size: 11px; padding: 6px 11px; }
+.cmd-hud[hidden], .cmd-bar[hidden], .run-hud[hidden], .game-hud[hidden] { display: none; }
+.game-stage canvas[hidden] { display: none; }
+.game-stage #cmd-canvas { aspect-ratio: 960 / 600; }
+.game-stage #game-canvas { aspect-ratio: 760 / 460; }
+.game-modal .data-head { padding: 14px 20px 10px; }
+.game-tabs { padding: 0 20px 10px; }
+.game-hud.cmd-hud { padding: 9px 20px; }
+.cmd-bar { padding: 8px 20px; }
 .game-hud {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -4628,8 +4656,8 @@ body.is-presenting .orbital-telemetry {
 .game-hud-item:nth-child(2) b { color: #ffd3a0; }
 .game-hud-item:nth-child(3) b { color: #7fe6ff; }
 .game-hud-item:nth-child(4) b { color: #8ef0c0; }
-.game-stage { position: relative; margin: 14px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border-bright); background: #050912; line-height: 0; }
-.game-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 760 / 460; touch-action: none; }
+.game-stage { position: relative; margin: 14px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border-bright); background: #050912; line-height: 0; display: flex; align-items: center; justify-content: center; }
+.game-stage canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: min(70vh, 600px); touch-action: none; }
 .game-overlay {
   position: absolute; inset: 0;
   display: grid; place-items: center;
@@ -4649,6 +4677,9 @@ body.is-presenting .orbital-telemetry {
 @media (max-width: 600px) {
   .game-dialog { width: 100%; }
   .game-modal .data-head { padding: 16px 16px 12px; }
+  .game-tabs, .cmd-bar { padding-left: 12px; padding-right: 12px; }
+  .game-tabs-note { display: none; }
+  .game-hud.cmd-hud { grid-template-columns: repeat(4, 1fr); }
   .game-hud { padding: 10px 8px; gap: 4px; }
   .game-hud-item span { font-size: 9px; }
   .game-hud-item b { font-size: 15px; }

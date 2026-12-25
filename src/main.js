@@ -649,7 +649,8 @@ async function start() {
     getAudio: () => ambient,
     onGameEvent: (ev) => {
       if (ev.type === 'over' && ev.score > 0) {
-        ui.showToast('熔岩逃生结束 · 得分 <b>' + Math.floor(ev.score) + '</b> · 最高 <b>' + Math.floor(ev.best) + '</b>');
+        const label = ev.grade ? '火脉急报评级 ' + ev.grade : '熔岩逃生结束';
+        ui.showToast(label + ' · 得分 <b>' + Math.floor(ev.score) + '</b> · 最高 <b>' + Math.floor(ev.best) + '</b>');
       }
     },
     onModel: (v) => openVolcanoModel(v),
@@ -755,10 +756,10 @@ async function start() {
         run: () => ui.openQuiz()
       },
       {
-        label: '开始熔岩逃生小游戏',
-        desc: '驾驶观测车躲避火山弹、接住科考样本，挑战连击与最高分',
-        keywords: 'game lava run 小游戏 逃生 街机 躲避',
-        run: () => ui.openGame()
+        label: '打开火脉观测站互动实验室',
+        desc: '应急指挥推演（等高线地形、熔岩流与疏散决策）与熔岩逃生街机双模式',
+        keywords: 'game lava run 小游戏 逃生 街机 躲避 指挥 推演 疏散',
+        run: () => ui.openGame('command')
       },
       {
         label: '开启行星编年史时间机器',
