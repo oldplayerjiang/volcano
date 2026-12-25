@@ -4854,9 +4854,9 @@ body.mode-observatory .portrait-card { display: none !important; }
 .model-modal { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: rgba(2, 5, 11, .82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .model-modal[hidden] { display: none; }
 .model-dialog { position: relative; width: min(1100px, 100%); height: min(760px, calc(100vh - 40px)); overflow: hidden; border: 1px solid rgba(255,255,255,.14); border-radius: 18px; background: radial-gradient(ellipse at 50% 42%, #121c2d 0%, #080c15 62%, #04060c 100%); box-shadow: 0 40px 120px rgba(0,0,0,.7); }
-#model-canvas, #specimen-canvas, #specimen-cut-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
-#model-canvas[hidden], #specimen-canvas[hidden], #specimen-cut-canvas[hidden] { display: none; }
-#model-canvas:active, #specimen-canvas:active, #specimen-cut-canvas:active { cursor: grabbing; }
+#model-canvas, #specimen-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+#model-canvas[hidden], #specimen-canvas[hidden] { display: none; }
+#model-canvas:active, #specimen-canvas:active { cursor: grabbing; }
 .model-overlay-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 24px 28px; pointer-events: none; background: linear-gradient(180deg, rgba(4,7,14,.78), transparent); }
 .model-overlay-top .icon-btn { pointer-events: auto; }
 .model-kicker { font-size: 9px; letter-spacing: .26em; color: #ff9a5c; }
@@ -4869,6 +4869,7 @@ body.mode-observatory .portrait-card { display: none !important; }
 .model-specs b { display: block; margin-top: 3px; font-size: 12px; color: #ffd3a0; font-weight: 600; }
 .model-controls { display: flex; gap: 8px; pointer-events: auto; flex: none; }
 .model-controls .btn { font-size: 11px; padding: 8px 12px; }
+.model-controls .btn[hidden] { display: none; }
 .model-controls .btn.is-on { border-color: rgba(255,140,70,.6); color: #ffd3a0; }
 .model-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 12px; letter-spacing: .16em; color: #ffb076; background: rgba(6,10,18,.7); padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255,140,70,.3); }
 .model-loading[hidden] { display: none; }

@@ -12,6 +12,7 @@ import { GAME_CONFIG, BEST_KEY, circleRectHit, createGameState, difficultyAt, lo
 import { CHRONICLE_EVENTS, Chronicle } from '../src/chronicle.js';
 import { magmaFingerprint, petrogenesisGroups, parseTectonic } from '../src/petrology.js';
 import { buildThemes, THEME_DEFS } from '../src/themes.js';
+import { isSpecimenId, SPECIMEN_IDS } from '../src/specimenRenderer.js';
 
 describe('坐标工具', () => {
   it('同一点距离为零', () => {
@@ -450,5 +451,19 @@ describe('熔岩逃生 · 核心逻辑', () => {
     saveBest(1234.7, storage);
     expect(mem.get(BEST_KEY)).toBe('1234');
     expect(loadBest(storage)).toBe(1234);
+  });
+});
+
+describe('标本资源治理', () => {
+  it('只有注册过的火山走标本级渲染', () => {
+    expect(isSpecimenId('221080')).toBe(true);
+    expect(isSpecimenId(221080)).toBe(true);
+    expect(isSpecimenId('211020')).toBe(false);
+    expect(SPECIMEN_IDS).toEqual(['221080']);
+  });
+
+  it('弹窗只有一个标本画布，避免多 WebGL 上下文累积', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(html.match(/id="specimen[^"]*-canvas"/g) || []).toEqual(['id="specimen-canvas"']);
   });
 });

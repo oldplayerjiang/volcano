@@ -15,8 +15,20 @@ import { injectGeologicalShader } from "./geoShader.js";
 
 const BASE = import.meta.env.BASE_URL;
 const TEX = `${BASE}models/specimens/textures/`;
-const GLB_FULL = `${BASE}models/specimens/erta-ale-full.glb`;
-const GLB_CUT = `${BASE}models/specimens/erta-ale.glb`;
+export const SPECIMENS = {
+  '221080': {
+    full: `${BASE}models/specimens/erta-ale-full.glb`,
+    cut: `${BASE}models/specimens/erta-ale.glb`,
+    demShade: 'dem-hillshade.png',
+    demData: 'dem-slope.png',
+    morphology: '50 km 盾状 · 0.7×1.6 km 椭圆破火山口',
+    pipeline: 'Copernicus GLO-30 DEM · 摄影测量着色 · 实拍纹理'
+  }
+};
+export const SPECIMEN_IDS = Object.keys(SPECIMENS);
+export function isSpecimenId(id) {
+  return Object.prototype.hasOwnProperty.call(SPECIMENS, String(id));
+}
 
 const FILM_SHADER = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uResolution: { value: new THREE.Vector2(1280,720) } },
@@ -133,6 +145,72 @@ function loadTex(loader, url, repeat = 1, srgb = false) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat);
     t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; resolve(t);
   }, undefined, reject));
+}
+
+const SHARED_TEX = [
+  ['basaltAlbedo', 'basalt-albedo.png', 14, true],
+  ['basaltNormal', 'basalt-normal.png', 28, false],
+  ['basaltRough', 'basalt-rough.png', 14, false],
+  ['strataAlbedo', 'strata-albedo.png', 1, true],
+  ['strataNormal', 'strata-normal.png', 1, false],
+  ['saltAlbedo', 'salt-albedo.png', 60, true],
+  ['saltNormal', 'salt-normal.png', 60, false],
+  ['lavaPhoto', 'lava-photo.png', 1, true],
+  ['lavaCracks', 'lava-cracks.png', 1, true]
+];
+let sharedTexPromise = null;
+const demCache = new Map();
+
+/** 公共 PBR 贴图全站只解码一次，供所有标本复用 */
+function sharedTextures() {
+  if (!sharedTexPromise) {
+    const loader = new THREE.TextureLoader();
+    sharedTexPromise = Promise.all(SHARED_TEX.map(([, file, repeat, srgb]) =>
+      loadTex(loader, TEX + file, repeat, srgb)))
+      .then((list) => {
+        const tex = {};
+        SHARED_TEX.forEach(([key], i) => { tex[key] = list[i]; });
+        return tex;
+      })
+      .catch((err) => { sharedTexPromise = null; throw err; });
+  }
+  return sharedTexPromise;
+}
+
+/** DEM 衍生贴图按标本缓存，同一标本的外观/剖面共享 */
+function demMaps(spec) {
+  const key = `${spec.demShade}|${spec.demData}`;
+  if (!demCache.has(key)) {
+    const loader = new THREE.TextureLoader();
+    demCache.set(key, Promise.all([
+      loadTex(loader, TEX + spec.demShade, 1, true),
+      loadTex(loader, TEX + spec.demData, 1, true)
+    ]).catch((err) => { demCache.delete(key); throw err; }));
+  }
+  return demCache.get(key);
+}
+
+function disposeMaterial(mat, keep) {
+  const seen = new Set();
+  const drop = (v) => { if (v && v.isTexture && !keep.has(v) && !seen.has(v)) { seen.add(v); v.dispose(); } };
+  for (const v of Object.values(mat)) drop(v);
+  if (mat.uniforms) for (const u of Object.values(mat.uniforms)) drop(u?.value);
+  mat.dispose();
+}
+
+function disposeSceneGraph(root, keep) {
+  const geo = new Set(), mats = new Set();
+  root.traverse((o) => {
+    if (o.geometry && !geo.has(o.geometry)) { geo.add(o.geometry); o.geometry.dispose(); }
+    if (o.material) {
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of list) if (m && !mats.has(m)) { mats.add(m); disposeMaterial(m, keep); }
+    }
+    if (o.isLight && o.shadow) {
+      o.shadow.map?.dispose();
+      o.shadow.mapPass?.dispose();
+    }
+  });
 }
 
 const smooth = (a,b,x) => { const t=Math.max(0,Math.min(1,(x-a)/(b-a))); return t*t*(3-2*t); };
@@ -306,90 +384,78 @@ function buildSteam(scene) {
   return mat;
 }
 
-export async function createSpecimenRenderer(canvas, mode = 'full') {
+const PRESETS_CUT = {
+  standard: { p:[1.0,0.55,-2.05], t:[0,-0.04,0] },
+  horizon: { p:[1.25,0.30,-2.10], t:[0,0.04,0] },
+  crater: { p:[0.45,0.82,-0.62], t:[0,0.22,0] },
+  aerial: { p:[0.35,1.70,-0.95], t:[0,0,0] }
+};
+const PRESETS_FULL = {
+  standard: { p:[0.88,0.56,-1.72], t:[0,-0.04,0] },
+  horizon: { p:[1.15,0.28,-1.85], t:[0,0.06,0] },
+  crater: { p:[0.45,0.82,-0.62], t:[0,0.22,0] },
+  aerial: { p:[0.35,1.65,-0.90], t:[0,0,0] }
+};
+
+async function buildSpecimenScene(id, mode, tex) {
+  const spec = SPECIMENS[id];
   const isCut = mode === 'cut';
-  const GLB = isCut ? GLB_CUT : GLB_FULL;
-  const loader=new THREE.TextureLoader();
-  const [basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks,demShade,demData] = await Promise.all([
-    loadTex(loader,TEX+"basalt-albedo.png",14,true), loadTex(loader,TEX+"basalt-normal.png",28),
-    loadTex(loader,TEX+"basalt-rough.png",14), loadTex(loader,TEX+"strata-albedo.png",1,true),
-    loadTex(loader,TEX+"strata-normal.png",1), loadTex(loader,TEX+"salt-albedo.png",60,true),
-    loadTex(loader,TEX+"salt-normal.png",60), loadTex(loader,TEX+"lava-photo.png",1,true),
-    loadTex(loader,TEX+"lava-cracks.png",1,true),
-    loadTex(loader,TEX+"dem-hillshade.png",1,true),
-    loadTex(loader,TEX+"dem-slope.png",1,true)
-  ]);
-  const tex={basaltAlbedo,basaltNormal,basaltRough,strataAlbedo,strataNormal,saltAlbedo,saltNormal,lavaPhoto,lavaCracks};
-
-  const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:"high-performance"});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-  renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.18;
-  renderer.outputColorSpace=THREE.SRGBColorSpace;
-
-  const scene=new THREE.Scene();
-  const camera=new THREE.PerspectiveCamera(36,1,0.01,120);
-  const controls=new OrbitControls(camera,canvas);
-  controls.enableDamping=true; controls.dampingFactor=0.06;
-  controls.minDistance=1.0; controls.maxDistance=5.0; controls.maxPolarAngle=Math.PI*0.49;
-  controls.target.set(0,-0.04,0); controls.autoRotate=false; controls.autoRotateSpeed=0.45;
-
-  const env=buildEnvironment(scene,tex,isCut?-0.61:0.0);
-  const skyUniforms=env.sky.material.uniforms;
-  const scree=buildScree(scene,tex);
-  (isCut?scree.cut:scree.full).visible=true;
-  (isCut?scree.full:scree.cut).visible=false;
-  const steamMat=buildSteam(scene);
+  const [demShade, demData] = await demMaps(spec);
+  const gltf = await new GLTFLoader().loadAsync(isCut ? spec.cut : spec.full);
+  const scene = new THREE.Scene();
+  const env = buildEnvironment(scene, tex, isCut ? -0.61 : 0.0);
+  const skyUniforms = env.sky.material.uniforms;
+  const scree = buildScree(scene, tex);
+  (isCut ? scree.cut : scree.full).visible = true;
+  (isCut ? scree.full : scree.cut).visible = false;
+  const steamMat = buildSteam(scene);
 
   scene.add(new THREE.HemisphereLight(0x9cb4dc,0x4a3326,0.95));
-  const sun=new THREE.DirectionalLight(0xffd0a0,2.8); sun.position.set(-2.6,2.2,-3.1);
-  sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
-  sun.shadow.camera.left=sun.shadow.camera.bottom=-1.8;
-  sun.shadow.camera.right=sun.shadow.camera.top=1.8;
-  sun.shadow.camera.near=0.1; sun.shadow.camera.far=10;
-  sun.shadow.bias=-0.0006; sun.shadow.normalBias=0.008; scene.add(sun);
-  const rim=new THREE.DirectionalLight(0x7896d8,0.55); rim.position.set(2.4,1.2,2.2); scene.add(rim);
-  // 专门照亮 70° 剖口的柔光，保证 10 层地层清晰可读
-  const cutFill=new THREE.DirectionalLight(0xffe4c8,1.55); cutFill.position.set(0.75,0.55,-2.1); cutFill.visible=isCut; scene.add(cutFill);
-  const lavaLight=new THREE.PointLight(0xff5a18,0.42,0.60,2); lavaLight.position.set(0.015,0.34,0.012); scene.add(lavaLight);
+  const sun = new THREE.DirectionalLight(0xffd0a0,2.8); sun.position.set(-2.6,2.2,-3.1);
+  sun.castShadow = true; sun.shadow.mapSize.set(2048,2048);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -1.8;
+  sun.shadow.camera.right = sun.shadow.camera.top = 1.8;
+  sun.shadow.camera.near = 0.1; sun.shadow.camera.far = 10;
+  sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.008; scene.add(sun);
+  const rim = new THREE.DirectionalLight(0x7896d8,0.55); rim.position.set(2.4,1.2,2.2); scene.add(rim);
+  const cutFill = new THREE.DirectionalLight(0xffe4c8,1.55); cutFill.position.set(0.75,0.55,-2.1); cutFill.visible = isCut; scene.add(cutFill);
+  const lavaLight = new THREE.PointLight(0xff5a18,0.42,0.60,2); lavaLight.position.set(0.015,0.34,0.012); scene.add(lavaLight);
 
-  const composer=new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene,camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280,720),0.24,0.52,0.96));
-  composer.addPass(new OutputPass());
-  const film=new ShaderPass(FILM_SHADER); composer.addPass(film);
-
-  const gltf=await new GLTFLoader().loadAsync(GLB);
-  const model=gltf.scene;
-  const lavaMat=new THREE.ShaderMaterial({
-    uniforms:{ uPhoto:{value:lavaPhoto}, uCracks:{value:lavaCracks}, uTime:{value:0}, uIntensity:{value:1.0} },
-    vertexShader:LAVA_SHADER.vertexShader, fragmentShader:LAVA_SHADER.fragmentShader, toneMapped:true
+  const model = gltf.scene;
+  const lavaMat = new THREE.ShaderMaterial({
+    uniforms: { uPhoto:{value:tex.lavaPhoto}, uCracks:{value:tex.lavaCracks}, uTime:{value:0}, uIntensity:{value:1.0} },
+    vertexShader: LAVA_SHADER.vertexShader, fragmentShader: LAVA_SHADER.fragmentShader, toneMapped: true
   });
-  const conduitMat=new THREE.ShaderMaterial({
-    uniforms:{ uCracks:{value:lavaCracks}, uTime:{value:0} },
-    vertexShader:CONDUIT_SHADER.vertexShader, fragmentShader:CONDUIT_SHADER.fragmentShader, toneMapped:true
+  const conduitMat = new THREE.ShaderMaterial({
+    uniforms: { uCracks:{value:tex.lavaCracks}, uTime:{value:0} },
+    vertexShader: CONDUIT_SHADER.vertexShader, fragmentShader: CONDUIT_SHADER.fragmentShader, toneMapped: true
   });
-  const geoTime={value:0};
-  const glowMats=[];
-  model.traverse((o)=>{
+  const geoTime = { value: 0 };
+  const glowMats = [];
+  const oldMats = new Set();
+  model.traverse((o) => {
     if (!o.isMesh) return;
-    o.castShadow=true; o.receiveShadow=true;
-    const name=o.name||"";
-    if (name==="LavaLakePhoto") { o.scale.set(1.04,1,1.04); o.material=lavaMat; return; }
-    if (/LavaFlow/.test(name)) {
-      const m=new THREE.MeshStandardMaterial({ map:basaltAlbedo, normalMap:basaltNormal,
-        normalScale:new THREE.Vector2(0.9,0.9), roughness:0.72,
-        emissiveMap:lavaCracks, emissive:new THREE.Color(0xff6a18), emissiveIntensity:2.2 });
-      o.material=m; glowMats.push(m); return;
+    if (o.material) {
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of list) if (m) oldMats.add(m);
     }
-    if (/Conduit|Dike|Sill/.test(name)) { o.material=conduitMat; return; }
+    o.castShadow = true; o.receiveShadow = true;
+    const name = o.name || "";
+    if (name === "LavaLakePhoto") { o.scale.set(1.04,1,1.04); o.material = lavaMat; return; }
+    if (/LavaFlow/.test(name)) {
+      const m = new THREE.MeshStandardMaterial({ map:tex.basaltAlbedo, normalMap:tex.basaltNormal,
+        normalScale:new THREE.Vector2(0.9,0.9), roughness:0.72,
+        emissiveMap:tex.lavaCracks, emissive:new THREE.Color(0xff6a18), emissiveIntensity:2.2 });
+      o.material = m; glowMats.push(m); return;
+    }
+    if (/Conduit|Dike|Sill/.test(name)) { o.material = conduitMat; return; }
     if (/Magma/.test(name)) {
-      const m=new THREE.MeshStandardMaterial({ map:lavaPhoto, emissiveMap:lavaCracks,
+      const m = new THREE.MeshStandardMaterial({ map:tex.lavaPhoto, emissiveMap:tex.lavaCracks,
         emissive:new THREE.Color(0xff5a12), emissiveIntensity:2.4, roughness:0.45, color:0x441105 });
-      o.material=m; glowMats.push(m); return;
+      o.material = m; glowMats.push(m); return;
     }
     if (/CutFace|Bottom/.test(name)) {
-      const m=new THREE.MeshStandardMaterial({ map:strataAlbedo, normalMap:strataNormal,
+      const m = new THREE.MeshStandardMaterial({ map:tex.strataAlbedo, normalMap:tex.strataNormal,
         normalScale:new THREE.Vector2(0.32,0.32), roughness:0.94, vertexColors:true, side:THREE.DoubleSide,
         emissive:new THREE.Color(0x3a2e26), emissiveIntensity:0.70 });
       m.onBeforeCompile = (sh) => {
@@ -402,61 +468,128 @@ export async function createSpecimenRenderer(canvas, mode = 'full') {
           .replace("#include <dithering_fragment>", "gl_FragColor.rgb *= mix(0.72,1.0,vAO);\n#include <dithering_fragment>");
       };
       m.customProgramCacheKey = () => "volcano-strata-v3";
-      computeAO(o.geometry); o.material=m; return;
+      computeAO(o.geometry); o.material = m; return;
     }
-    if (name==="MuseumPlinth") {
-      o.material=new THREE.MeshStandardMaterial({ color:0x1a1d26, roughness:0.65, metalness:0.15 }); return;
+    if (name === "MuseumPlinth") {
+      o.material = new THREE.MeshStandardMaterial({ color:0x1a1d26, roughness:0.65, metalness:0.15 }); return;
     }
     if (o.geometry.attributes.COLOR_1 && !o.geometry.attributes.geo1)
       o.geometry.setAttribute("geo1", o.geometry.attributes.COLOR_1);
-    const m=new THREE.MeshStandardMaterial({ roughness:0.94, metalness:0.02, vertexColors:true });
+    const m = new THREE.MeshStandardMaterial({ roughness:0.94, metalness:0.02, vertexColors:true });
     computeAO(o.geometry);
     injectGeologicalShader(m, {
-      uBaseMap:{value:basaltAlbedo}, uBaseNrm:{value:basaltNormal},
-      uStrataMap:{value:strataAlbedo}, uCracksMap:{value:lavaCracks},
-      uSaltMap:{value:saltAlbedo}, uDemShade:{value:demShade}, uDemData:{value:demData}, uTime:geoTime
+      uBaseMap:{value:tex.basaltAlbedo}, uBaseNrm:{value:tex.basaltNormal},
+      uStrataMap:{value:tex.strataAlbedo}, uCracksMap:{value:tex.lavaCracks},
+      uSaltMap:{value:tex.saltAlbedo}, uDemShade:{value:demShade}, uDemData:{value:demData}, uTime:geoTime
     });
-    o.material=m;
+    o.material = m;
   });
+  const keep = new Set([...Object.values(tex), demShade, demData]);
+  oldMats.forEach((m) => disposeMaterial(m, keep));
   scene.add(model);
 
-  const clock=new THREE.Clock(); let raf=0;
-  function resize(){
-    const rect=canvas.parentElement.getBoundingClientRect();
-    if (rect.width<2||rect.height<2) return;
-    renderer.setSize(rect.width,rect.height,false);
-    composer.setSize(rect.width,rect.height);
-    film.uniforms.uResolution.value.set(rect.width,rect.height);
-    camera.aspect=rect.width/rect.height; camera.updateProjectionMatrix();
-  }
-  function render(){
-    raf=requestAnimationFrame(render);
-    const t=clock.getElapsedTime();
-    geoTime.value=t; skyUniforms.uTime.value=t;
-    lavaMat.uniforms.uTime.value=t; conduitMat.uniforms.uTime.value=t; steamMat.uniforms.uTime.value=t;
-    steamMat.uniforms.uPixelRatio.value=Math.min(window.devicePixelRatio||1,2);
-    film.uniforms.uTime.value=t;
-    lavaLight.intensity=0.26+0.07*Math.sin(t*1.7);
-    for (const m of glowMats) m.emissiveIntensity=1.45+0.25*Math.sin(t*1.3);
-    controls.update(); composer.render();
-  }
-  resize(); window.addEventListener("resize",resize); render();
-  const PRESETS = isCut ? {
-    standard: { p:[1.0,0.55,-2.05], t:[0,-0.04,0] },
-    horizon: { p:[1.25,0.30,-2.10], t:[0,0.04,0] },
-    crater: { p:[0.45,0.82,-0.62], t:[0,0.22,0] },
-    aerial: { p:[0.35,1.70,-0.95], t:[0,0,0] }
-  } : {
-    standard: { p:[0.88,0.56,-1.72], t:[0,-0.04,0] },
-    horizon: { p:[1.15,0.28,-1.85], t:[0,0.06,0] },
-    crater: { p:[0.45,0.82,-0.62], t:[0,0.22,0] },
-    aerial: { p:[0.35,1.65,-0.90], t:[0,0,0] }
+  return {
+    scene, model, keep,
+    presets: isCut ? PRESETS_CUT : PRESETS_FULL,
+    tick(t, pixelRatio) {
+      geoTime.value = t; skyUniforms.uTime.value = t;
+      lavaMat.uniforms.uTime.value = t; conduitMat.uniforms.uTime.value = t;
+      steamMat.uniforms.uTime.value = t;
+      steamMat.uniforms.uPixelRatio.value = pixelRatio;
+      lavaLight.intensity = 0.26 + 0.07 * Math.sin(t * 1.7);
+      for (const m of glowMats) m.emissiveIntensity = 1.45 + 0.25 * Math.sin(t * 1.3);
+    }
   };
-  camera.position.set(...PRESETS.standard.p);
-  controls.update();
-  return { scene, camera, controls, renderer, model, mode, presets: PRESETS,
-    setPreset:(name)=>{ const q=PRESETS[name]; if(q){ camera.position.set(...q.p); controls.target.set(...q.t); controls.update(); } },
-    stop:()=>{ cancelAnimationFrame(raf); raf=0; },
-    start:()=>{ if (!raf) render(); },
-    setView:(p)=>{ camera.position.set(...p); controls.update(); } };
+}
+
+/** 单个 WebGL 上下文 + 共享后处理；切换标本只替换场景并释放旧场景 GPU 资源 */
+export function createSpecimenRenderer(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.18;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 120);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true; controls.dampingFactor = 0.06;
+  controls.minDistance = 1.0; controls.maxDistance = 5.0; controls.maxPolarAngle = Math.PI * 0.49;
+  controls.target.set(0, -0.04, 0); controls.autoRotate = false; controls.autoRotateSpeed = 0.45;
+
+  let built = null, keep = new Set(), raf = 0, loadSeq = 0, disposed = false;
+  const renderPass = new RenderPass(new THREE.Scene(), camera);
+  const composer = new EffectComposer(renderer);
+  composer.addPass(renderPass);
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.24, 0.52, 0.96));
+  composer.addPass(new OutputPass());
+  const film = new ShaderPass(FILM_SHADER);
+  composer.addPass(film);
+
+  const clock = new THREE.Clock();
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
+    renderer.setSize(rect.width, rect.height, false);
+    composer.setSize(rect.width, rect.height);
+    film.uniforms.uResolution.value.set(rect.width, rect.height);
+    camera.aspect = rect.width / rect.height; camera.updateProjectionMatrix();
+  }
+  function render() {
+    raf = requestAnimationFrame(render);
+    if (!built) return;
+    const t = clock.getElapsedTime();
+    const pr = Math.min(window.devicePixelRatio || 1, 2);
+    built.tick(t, pr);
+    film.uniforms.uTime.value = t;
+    controls.update();
+    composer.render();
+  }
+  function stop() { cancelAnimationFrame(raf); raf = 0; }
+  function start() { if (!disposed && !raf) render(); }
+  function clear() {
+    if (built) { disposeSceneGraph(built.scene, keep); built = null; }
+    renderPass.scene = new THREE.Scene();
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  return {
+    renderer, camera, controls, mode: 'full', id: null,
+    get scene() { return built?.scene || null; },
+    get model() { return built?.model || null; },
+    get presets() { return built?.presets || PRESETS_FULL; },
+    async load(volcanoId, mode = 'full') {
+      if (disposed || !isSpecimenId(volcanoId)) return null;
+      const seq = ++loadSeq;
+      const tex = await sharedTextures();
+      const [ds, dd] = await demMaps(SPECIMENS[volcanoId]);
+      const sharedKeep = new Set([...Object.values(tex), ds, dd]);
+      const next = await buildSpecimenScene(String(volcanoId), mode, tex);
+      if (disposed || seq !== loadSeq) {
+        disposeSceneGraph(next.scene, sharedKeep);
+        return null;
+      }
+      clear();
+      built = next; keep = next.keep;
+      this.mode = mode; this.id = String(volcanoId);
+      renderPass.scene = built.scene;
+      const q = built.presets.standard;
+      camera.position.set(...q.p); controls.target.set(...q.t); controls.update();
+      resize(); start();
+      return built;
+    },
+    setPreset(name) {
+      const q = built?.presets?.[name];
+      if (q) { camera.position.set(...q.p); controls.target.set(...q.t); controls.update(); }
+    },
+    setView(p) { camera.position.set(...p); controls.update(); },
+    stop, start, clear,
+    dispose() {
+      disposed = true; stop(); clear();
+      window.removeEventListener("resize", resize);
+      controls.dispose();
+      composer.dispose();
+      renderer.dispose();
+    }
+  };
 }

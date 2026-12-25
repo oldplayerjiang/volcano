@@ -4,9 +4,7 @@
  */
 import * as THREE from 'three';
 import { tRock, tType } from './i18n.js';
-import { createSpecimenRenderer } from './specimenRenderer.js';
-
-const SPECIMEN_ID = '221080';
+import { createSpecimenRenderer, isSpecimenId, SPECIMENS } from './specimenRenderer.js';
 
 const MORPH_LABEL = {
   strato: '成层火山 · 放射沟谷与火口',
@@ -18,7 +16,8 @@ const MORPH_LABEL = {
   dome: '熔岩穹丘'
 };
 
-const SPECIMEN_HOTSPOTS = [
+const SPECIMEN_HOTSPOTS = {
+  '221080': [
   { id: 'lake', name: '长期熔岩湖', pos: [0.015, 0.30, 0.012], cutOnly: false, desc: '中央坑内熔岩湖自 1967 年起持续活动（或可追溯至 1906 年）；表面纹理直接取自 GVP 实拍照片。' },
   { id: 'summit', name: '椭圆破火山口', pos: [-0.13, 0.28, -0.06], cutOnly: false, desc: 'GVP 记录 0.7 × 1.6 km 椭圆形山顶破火山口，内含陡壁坑中坑（pit craters）。' },
   { id: 'se', name: '东南断层凹陷', pos: [0.36, 0.26, 0.20], cutOnly: false, desc: '1.8 × 3.1 km 更大凹陷，东南侧以弧形断层崖为界，平行于尔塔阿雷山链走向。' },
@@ -26,7 +25,8 @@ const SPECIMEN_HOTSPOTS = [
   { id: 'chamber', name: '深部岩浆房', pos: [0.0, -0.375, 0.0], cutOnly: true, desc: '教学性重建：阿法尔裂谷拉张减压熔融形成的岩浆储库，为长期熔岩湖持续供源。' },
   { id: 'conduit', name: '主火山通道', pos: [0.01, 0.02, 0.0], cutOnly: true, desc: '连接深部岩浆房与山顶熔岩湖的通道；剖切 70° 楔形后可见。' },
   { id: 'crust', name: '过渡型地壳', pos: [0.55, -0.26, -0.36], cutOnly: true, desc: 'GVP 构造背景：Rift zone / Intermediate crust (15–25 km)，剖面以多层岩石序列表现。' }
-];
+  ]
+};
 
 const VIEWS = {
   full: [0.72, 0.40, -1.48],
@@ -36,8 +36,8 @@ const VIEWS = {
 };
 
 let ctx = null;
-let specimenFull = null;
-let specimenCut = null;
+let specimen = null;
+let specimenKey = '';
 let currentVolcano = null;
 let raf = 0;
 let spin = false;
@@ -51,15 +51,27 @@ const PRESET_ORDER = ['horizon', 'crater', 'aerial', 'standard'];
 const PRESET_LABEL = { horizon: '地平线', crater: '火口特写', aerial: '航拍', standard: '标准' };
 
 function activeSpecimen() {
-  return specimenMode === 'cut' ? specimenCut : specimenFull;
+  return specimen;
 }
 function activeCamera() {
-  if (isSpecimen) return activeSpecimen()?.camera;
+  if (isSpecimen) return specimen?.camera;
   return ctx?.camera;
 }
 function activeCanvas() {
-  if (isSpecimen) return document.getElementById(specimenMode === 'cut' ? 'specimen-cut-canvas' : 'specimen-canvas');
+  if (isSpecimen) return document.getElementById('specimen-canvas');
   return document.getElementById('model-canvas');
+}
+
+function disposeModel(root) {
+  root.traverse((o) => {
+    o.geometry?.dispose();
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      if (!m) continue;
+      for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      m.dispose();
+    }
+  });
 }
 
 async function ensureContext() {
@@ -163,7 +175,8 @@ function loop() {
 function setView(key) {
   const target = isSpecimen ? activeSpecimen() : ctx;
   if (!target || !VIEWS[key]) return;
-  const pos = key === 'reset' ? (isSpecimen ? VIEWS[specimenMode] : VIEWS.exterior) : VIEWS[key];
+  if (isSpecimen && key === 'reset') { target.setPreset('standard'); return; }
+  const pos = key === 'reset' ? VIEWS.exterior : VIEWS[key];
   target.camera.position.set(...pos);
   target.controls.target.set(0, -0.04, 0);
   target.controls.update();
@@ -172,10 +185,11 @@ function setView(key) {
 function fillSpecs(v, specs) {
   if (!specs) return;
   const elev = typeof v.el === 'number' ? `${v.el > 0 ? '+' : ''}${v.el} m` : '—';
+  const spec = isSpecimen ? SPECIMENS[String(v.id)] : null;
   const rows = [
     ['真实海拔', elev], ['火山类型', tType(v.t)], ['主要岩石', tRock(v.rock)],
-    ['形态重建', isSpecimen ? '50 km 盾状 · 0.7×1.6 km 椭圆破火山口' : (MORPH_LABEL[specimenInfo?.morphology] || '程序化地形')],
-    ['渲染管线', isSpecimen ? 'Copernicus GLO-30 DEM · 摄影测量着色 · 实拍纹理' : 'GVP 参数 · Blender 4.5 生成']
+    ['形态重建', spec?.morphology || (MORPH_LABEL[specimenInfo?.morphology] || '程序化地形')],
+    ['渲染管线', spec?.pipeline || 'GVP 参数 · Blender 4.5 生成']
   ];
   specs.innerHTML = rows.map(([k, val]) => `<div><span>${k}</span><b>${esc(val)}</b></div>`).join('');
 }
@@ -183,20 +197,20 @@ let specimenInfo = null;
 
 async function showSpecimen(v, loading) {
   const basic = document.getElementById('model-canvas');
-  const fullCanvas = document.getElementById('specimen-canvas');
-  const cutCanvas = document.getElementById('specimen-cut-canvas');
+  const canvas = document.getElementById('specimen-canvas');
   basic.hidden = true;
-  fullCanvas.hidden = specimenMode !== 'full';
-  cutCanvas.hidden = specimenMode !== 'cut';
+  canvas.hidden = false;
   if (loading) { loading.hidden = false; loading.textContent = '正在合成写实火山场景…'; }
-  let inst = activeSpecimen();
-  if (!inst) {
-    const canvas = specimenMode === 'cut' ? cutCanvas : fullCanvas;
-    inst = await createSpecimenRenderer(canvas, specimenMode);
-    if (specimenMode === 'cut') specimenCut = inst; else specimenFull = inst;
-  } else inst.start();
-  if (currentVolcano?.id !== v.id || document.getElementById('model-modal').hidden) { inst.stop(); return; }
-  inst.controls.autoRotate = spin;
+  if (!specimen) specimen = createSpecimenRenderer(canvas);
+  const key = `${v.id}:${specimenMode}`;
+  if (specimenKey !== key) {
+    const built = await specimen.load(String(v.id), specimenMode);
+    if (!built || currentVolcano?.id !== v.id || document.getElementById('model-modal').hidden) {
+      specimen.stop(); return;
+    }
+    specimenKey = key;
+  } else specimen.start();
+  specimen.controls.autoRotate = spin;
   setView('reset');
   fillSpecs(v, document.getElementById('model-specs'));
   buildHotspotDom();
@@ -217,8 +231,8 @@ export async function openVolcanoModel(v, closeCb) {
   if (!modal) return;
   currentVolcano = v;
   onModalClose = closeCb || null;
-  isSpecimen = String(v.id) === SPECIMEN_ID;
-  hotspots = isSpecimen ? SPECIMEN_HOTSPOTS : [];
+  isSpecimen = isSpecimenId(v.id);
+  hotspots = isSpecimen ? (SPECIMEN_HOTSPOTS[String(v.id)] || []) : [];
   specimenMode = 'full';
   activeHotspot = null;
   modal.hidden = false;
@@ -233,9 +247,8 @@ export async function openVolcanoModel(v, closeCb) {
     return;
   }
   hotspots = [];
-  specimenFull?.stop(); specimenCut?.stop();
+  specimen?.clear(); specimen?.stop(); specimenKey = '';
   document.getElementById('specimen-canvas').hidden = true;
-  document.getElementById('specimen-cut-canvas').hidden = true;
   document.getElementById('model-canvas').hidden = false;
   document.getElementById('model-toggle-cut')?.toggleAttribute('hidden', true);
   document.getElementById('model-view-cut')?.toggleAttribute('hidden', true);
@@ -245,7 +258,7 @@ export async function openVolcanoModel(v, closeCb) {
   document.getElementById('model-note').hidden = true;
   const c = await ensureContext();
   c.camera.position.set(...VIEWS.exterior); c.controls.update();
-  if (c.model) { c.scene.remove(c.model); c.model = null; }
+  if (c.model) { c.scene.remove(c.model); disposeModel(c.model); c.model = null; }
   try {
     const gltf = await c.loader.loadAsync(`${import.meta.env.BASE_URL}models/volcanoes/${v.id}.glb`);
     if (currentVolcano?.id !== v.id || modal.hidden) return;
@@ -266,7 +279,7 @@ export function closeVolcanoModel() {
   if (modal) modal.hidden = true;
   currentVolcano = null;
   isSpecimen = false;
-  specimenFull?.stop(); specimenCut?.stop();
+  specimen?.clear(); specimen?.stop(); specimenKey = '';
   if (raf) { cancelAnimationFrame(raf); raf = 0; }
   onModalClose?.();
   onModalClose = null;
@@ -277,8 +290,7 @@ export function initVolcanoModelControls() {
   document.getElementById('model-spin')?.addEventListener('click', (e) => {
     spin = !spin;
     if (ctx) ctx.controls.autoRotate = spin;
-    if (specimenFull) specimenFull.controls.autoRotate = spin;
-    if (specimenCut) specimenCut.controls.autoRotate = spin;
+    if (specimen) specimen.controls.autoRotate = spin;
     e.currentTarget.setAttribute('aria-pressed', String(spin));
     e.currentTarget.classList.toggle('is-on', spin);
   });
