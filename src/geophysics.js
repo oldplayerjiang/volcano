@@ -119,13 +119,15 @@ export class EruptionSimulator {
   }
 
   _buildShockSphere() {
-    // 贴合地球大气层的球面冲击波着色器（兰姆波 + 次声压力锋面）
+    // 支持最多 5 座火山同时爆发的多震中球面兰姆波干涉着色器
+    const emptyCenters = Array.from({ length: 5 }, () => new THREE.Vector3(0, 1, 0));
     const mat = new THREE.ShaderMaterial({
       uniforms: {
-        uEpicenter: { value: new THREE.Vector3(0, 1, 0) },
-        uWaveAngle: { value: 0 },
-        uWave2Angle: { value: -1 },
-        uStrength: { value: 1 }
+        uEpicenters: { value: emptyCenters },
+        uWaveAngles: { value: [-1, -1, -1, -1, -1] },
+        uWave2Angles: { value: [-1, -1, -1, -1, -1] },
+        uStrengths: { value: [1, 0, 0, 0, 0] },
+        uEpicenterCount: { value: 1 }
       },
       vertexShader: /* glsl */ `
         varying vec3 vUnitPos;
@@ -139,17 +141,17 @@ export class EruptionSimulator {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uEpicenter;
-        uniform float uWaveAngle;
-        uniform float uWave2Angle;
-        uniform float uStrength;
+        uniform vec3 uEpicenters[5];
+        uniform float uWaveAngles[5];
+        uniform float uWave2Angles[5];
+        uniform float uStrengths[5];
+        uniform int uEpicenterCount;
         varying vec3 vUnitPos;
         varying float vFacing;
 
         float waveBand(float ang, float center, float width) {
           if (center < 0.0 || center > 3.25) return 0.0;
           float d = ang - center;
-          // 前锋锐利、尾迹柔和衰减
           float front = exp(-pow(max(d, 0.0) / (width * 0.42), 2.0));
           float wake = exp(-pow(max(-d, 0.0) / (width * 1.65), 2.0));
           float mask = step(abs(d), width * 2.5);
@@ -159,14 +161,22 @@ export class EruptionSimulator {
 
         void main() {
           if (vFacing <= 0.01) discard;
-          float ang = acos(clamp(dot(normalize(vUnitPos), normalize(uEpicenter)), -1.0, 1.0));
-          float w1 = waveBand(ang, uWaveAngle, 0.055);
-          float w2 = waveBand(ang, uWave2Angle, 0.045) * 0.65;
-          float coreGlow = exp(-ang * 14.0) * 0.42;
-          float total = (w1 + w2 + coreGlow) * uStrength;
+          vec3 unitP = normalize(vUnitPos);
+          float total = 0.0;
+          float warmAcc = 0.0;
+          for (int i = 0; i < 5; i++) {
+            if (i >= uEpicenterCount) break;
+            float ang = acos(clamp(dot(unitP, normalize(uEpicenters[i])), -1.0, 1.0));
+            float w1 = waveBand(ang, uWaveAngles[i], 0.055);
+            float w2 = waveBand(ang, uWave2Angles[i], 0.045) * 0.65;
+            float coreGlow = exp(-ang * 14.0) * 0.42;
+            float contrib = (w1 + w2 + coreGlow) * uStrengths[i];
+            total += contrib;
+            warmAcc += clamp(coreGlow * 2.2 + w1 * 0.45, 0.0, 1.0) * uStrengths[i];
+          }
           if (total < 0.006) discard;
-          vec3 shockCol = mix(vec3(0.32, 0.85, 1.0), vec3(1.0, 0.64, 0.28), clamp(coreGlow * 2.2 + w1 * 0.45, 0.0, 1.0));
-          gl_FragColor = vec4(shockCol, clamp(total * vFacing, 0.0, 0.92));
+          vec3 shockCol = mix(vec3(0.32, 0.85, 1.0), vec3(1.0, 0.64, 0.28), clamp(warmAcc, 0.0, 1.0));
+          gl_FragColor = vec4(shockCol, clamp(total * vFacing, 0.0, 0.94));
         }
       `,
       transparent: true,
@@ -192,8 +202,8 @@ export class EruptionSimulator {
     }
   }
 
-  _rebuildGeodesicRings(lat, lon, radiiKm) {
-    this._clearRings();
+  _rebuildGeodesicRings(lat, lon, radiiKm, append = false) {
+    if (!append) this._clearRings();
     const center = latLonToVector3(lat, lon, 1).normalize();
     const u = new THREE.Vector3(0, 1, 0).cross(center);
     if (u.lengthSq() < 1e-5) u.set(1, 0, 0).cross(center);
@@ -299,22 +309,47 @@ export class EruptionSimulator {
     }));
   }
 
-  /** 启动或切换某座火山的 VEI 推演 */
+  /** 启动或切换单座火山的 VEI 推演 */
   start(volcano, vei = 6) {
     if (!volcano) return;
-    const spec = VEI_SPECS[vei] || VEI_SPECS[6];
-    this.volcano = volcano;
-    this.vei = spec.vei;
-    this.spec = spec;
-    this.wind = getWindBelt(volcano.la);
+    this.setChain([{ volcano, vei, startMonth: 0 }]);
+  }
+
+  /** 启动多火山并发/连锁引爆推演（最多 5 座震中同时产生兰姆冲击波干涉与跨风带灰羽） */
+  setChain(entries = []) {
+    const valid = (entries || []).filter((e) => e && e.volcano).slice(0, 5);
+    if (!valid.length) {
+      this.stop();
+      return;
+    }
+    this.chain = valid.map((e, idx) => {
+      const spec = VEI_SPECS[e.vei] || VEI_SPECS[6];
+      return {
+        volcano: e.volcano,
+        vei: spec.vei,
+        spec,
+        wind: getWindBelt(e.volcano.la),
+        phaseOffset: idx * 1.15
+      };
+    });
+    const primary = this.chain[this.chain.length - 1];
+    this.volcano = primary.volcano;
+    this.vei = primary.vei;
+    this.spec = primary.spec;
+    this.wind = primary.wind;
     this.time = 0;
     this.active = true;
     this.group.visible = true;
 
-    const epi = latLonToVector3(volcano.la, volcano.lo, 1).normalize();
-    this.shockMesh.material.uniforms.uEpicenter.value.copy(epi);
-    this.shockMesh.material.uniforms.uStrength.value = spec.shockStrength;
-    this._rebuildGeodesicRings(volcano.la, volcano.lo, spec.radiiKm);
+    const u = this.shockMesh.material.uniforms;
+    u.uEpicenterCount.value = this.chain.length;
+    this._clearRings();
+    this.chain.forEach((item, idx) => {
+      const epi = latLonToVector3(item.volcano.la, item.volcano.lo, 1).normalize();
+      u.uEpicenters.value[idx].copy(epi);
+      u.uStrengths.value[idx] = item.spec.shockStrength;
+      this._rebuildGeodesicRings(item.volcano.la, item.volcano.lo, item.spec.radiiKm, true);
+    });
   }
 
   /** 重新触发一次冲击波脉冲 */
@@ -324,59 +359,68 @@ export class EruptionSimulator {
 
   stop() {
     this.active = false;
+    this.chain = [];
     this.group.visible = false;
     this._clearRings();
   }
 
   update(dt) {
-    if (!this.active || !this.volcano || !this.spec) return;
+    if (!this.active || !this.chain?.length) return;
     this.time += dt;
     this.ashMat.uniforms.uPixelRatio.value = this.globe.renderer.getPixelRatio();
 
-    // 兰姆波每 6.5 秒环绕半个地球（0 → π 弧度）并自动循环脉冲
     const cycle = 7.2;
-    const t1 = (this.time % cycle) / cycle;
-    const t2 = ((this.time + cycle * 0.45) % cycle) / cycle;
-    this.shockMesh.material.uniforms.uWaveAngle.value = t1 * Math.PI * 1.05;
-    this.shockMesh.material.uniforms.uWave2Angle.value = this.time > 1.5 ? t2 * Math.PI * 1.05 : -1;
+    const u = this.shockMesh.material.uniforms;
+    for (let c = 0; c < this.chain.length; c++) {
+      const localT = Math.max(0, this.time - this.chain[c].phaseOffset * 0.45);
+      const t1 = (localT % cycle) / cycle;
+      const t2 = ((localT + cycle * 0.45) % cycle) / cycle;
+      u.uWaveAngles.value[c] = t1 * Math.PI * 1.05;
+      u.uWave2Angles.value[c] = localT > 1.5 ? t2 * Math.PI * 1.05 : -1;
+    }
 
-    // 更新平流层火山灰带状扩散
-    const activeCount = this.spec.ashCount;
-    const spreadLon = this.spec.ashSpreadDeg;
-    const spreadLat = Math.min(28, 4 + spreadLon * 0.16);
-    const windDir = this.wind.dirLon;
-    const baseLat = this.volcano.la;
-    const baseLon = this.volcano.lo;
-    const altMax = 0.015 + (this.vei - 3) * 0.009;
+    // 多震中分配平流层火山灰粒子池
+    const perSourceCap = Math.floor(this.maxAsh / this.chain.length);
     const tmp = new THREE.Vector3();
+    let cursor = 0;
 
-    for (let i = 0; i < this.maxAsh; i++) {
-      if (i >= activeCount) {
-        this.ashAlpha[i] = 0;
-        continue;
+    for (let c = 0; c < this.chain.length; c++) {
+      const item = this.chain[c];
+      const activeCount = Math.min(perSourceCap, item.spec.ashCount);
+      const spreadLon = item.spec.ashSpreadDeg;
+      const spreadLat = Math.min(28, 4 + spreadLon * 0.16);
+      const windDir = item.wind.dirLon;
+      const baseLat = item.volcano.la;
+      const baseLon = item.volcano.lo;
+      const altMax = 0.015 + (item.vei - 3) * 0.009;
+
+      for (let k = 0; k < activeCount && cursor < this.maxAsh; k++, cursor++) {
+        const s = this.ashSeeds[cursor];
+        const age = (this.time * 0.16 * s.speed + s.phase) % 1;
+        const lonOffset = windDir * Math.pow(age, 0.85) * spreadLon;
+        const waveLat = Math.sin(age * 7.0 + s.phase * 6.28) * spreadLat * age * 0.45;
+        const latOffset = s.latJitter * spreadLat * Math.pow(age, 0.65) + waveLat + item.wind.driftLat * age * 24;
+        const lat = THREE.MathUtils.clamp(baseLat + latOffset, -86, 86);
+        const lon = baseLon + lonOffset;
+        const alt = 1.008 + Math.sin(Math.min(1, age * 3.2) * Math.PI * 0.5) * altMax * (0.65 + 0.35 * s.altJitter);
+        latLonToVector3(lat, lon, alt, tmp);
+
+        this.ashPos[cursor * 3] = tmp.x;
+        this.ashPos[cursor * 3 + 1] = tmp.y;
+        this.ashPos[cursor * 3 + 2] = tmp.z;
+
+        const hotFactor = Math.max(0, 1 - age * 5.2);
+        this.ashCol[cursor * 3] = 0.62 + hotFactor * 0.38;
+        this.ashCol[cursor * 3 + 1] = 0.66 - hotFactor * 0.18;
+        this.ashCol[cursor * 3 + 2] = 0.74 - hotFactor * 0.52;
+
+        this.ashSize[cursor] = s.size * (0.45 + age * 1.35) * (0.7 + (item.vei - 4) * 0.14);
+        this.ashAlpha[cursor] = Math.min(1, age * 9) * Math.pow(1 - age, 1.15) * 0.36;
       }
-      const s = this.ashSeeds[i];
-      const age = (this.time * 0.16 * s.speed + s.phase) % 1;
-      const lonOffset = windDir * Math.pow(age, 0.85) * spreadLon;
-      const waveLat = Math.sin(age * 7.0 + s.phase * 6.28) * spreadLat * age * 0.45;
-      const latOffset = s.latJitter * spreadLat * Math.pow(age, 0.65) + waveLat + this.wind.driftLat * age * 24;
-      const lat = THREE.MathUtils.clamp(baseLat + latOffset, -86, 86);
-      const lon = baseLon + lonOffset;
-      const alt = 1.008 + Math.sin(Math.min(1, age * 3.2) * Math.PI * 0.5) * altMax * (0.65 + 0.35 * s.altJitter);
-      latLonToVector3(lat, lon, alt, tmp);
+    }
 
-      this.ashPos[i * 3] = tmp.x;
-      this.ashPos[i * 3 + 1] = tmp.y;
-      this.ashPos[i * 3 + 2] = tmp.z;
-
-      // 喷口附近呈炽热橙红，随高空冷却转为平流层硫酸盐灰蓝白雾
-      const hotFactor = Math.max(0, 1 - age * 5.2);
-      this.ashCol[i * 3] = 0.62 + hotFactor * 0.38;
-      this.ashCol[i * 3 + 1] = 0.66 - hotFactor * 0.18;
-      this.ashCol[i * 3 + 2] = 0.74 - hotFactor * 0.52;
-
-      this.ashSize[i] = s.size * (0.45 + age * 1.35) * (0.7 + (this.vei - 4) * 0.14);
-      this.ashAlpha[i] = Math.min(1, age * 9) * Math.pow(1 - age, 1.15) * 0.36;
+    for (let i = cursor; i < this.maxAsh; i++) {
+      this.ashAlpha[i] = 0;
     }
 
     const g = this.ashPoints.geometry;

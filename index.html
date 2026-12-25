@@ -116,12 +116,16 @@
       <!-- 影院模式：章节叙事轨 -->
       <nav class="chapter-rail" id="chapter-rail" aria-label="探索章节">
         <span class="rail-label">CHAPTERS</span>
+        <button id="btn-cutaway-rail" class="chapter-item chapter-featured" type="button" data-rail="cutaway" title="剖开三维地球洞察内核、外核与深部地幔热柱 (快捷键 X)"><i>◐</i><span>地核解剖</span></button>
+        <button id="btn-climate-rail" class="chapter-item chapter-cyan" type="button" data-rail="climate" title="多火山连锁引爆与无夏之年/火山严冬气候沙盒"><i>❄</i><span>火山严冬</span></button>
+        <button id="btn-cruise-rail" class="chapter-item" type="button" data-rail="cruise" title="极低轨地平线倾角掠飞四大火山火环 (快捷键 C)"><i>✈</i><span>火环掠飞</span></button>
+        <span class="rail-sep" aria-hidden="true"></span>
         <button id="btn-tour-rail" class="chapter-item" type="button" data-rail="tour"><i>01</i><span>导览之旅</span></button>
         <button id="btn-chronicle-rail" class="chapter-item" type="button" data-rail="chronicle"><i>02</i><span>行星编年史</span></button>
         <button id="btn-insights-rail" class="chapter-item" type="button" data-rail="insights"><i>03</i><span>科学实验室</span></button>
         <button id="btn-video-rail" class="chapter-item" type="button" data-rail="video"><i>04</i><span>实拍影像</span></button>
         <button id="btn-story-scroll-rail" class="chapter-item" type="button" data-rail="scroll"><i>05</i><span>文明长卷</span></button>
-        <button id="btn-specimen-rail" class="chapter-item chapter-featured" type="button" data-rail="specimen"><i>06</i><span>写实标本</span></button>
+        <button id="btn-specimen-rail" class="chapter-item" type="button" data-rail="specimen"><i>06</i><span>写实标本</span></button>
         <span class="rail-sep" aria-hidden="true"></span>
         <button id="btn-quiz-rail" class="chapter-item chapter-mini" type="button" data-rail="quiz"><span>侦探</span></button>
         <button id="btn-game-rail" class="chapter-item chapter-mini" type="button" data-rail="game"><span>实验室</span></button>
@@ -137,8 +141,8 @@
           <div class="portrait-facts" id="portrait-facts"></div>
           <div class="portrait-actions">
             <button class="btn btn-primary" id="portrait-open" type="button">展开完整档案 →</button>
+            <button class="btn btn-ghost" id="portrait-cutaway" type="button" title="沿该火山子午线剖开地球展示深部岩浆根系">◐ 地核根系</button>
             <button class="btn btn-ghost" id="portrait-model" type="button">◈ 3D 火山体</button>
-            <button class="btn btn-ghost" id="portrait-locate" type="button">飞抵</button>
           </div>
         </div>
       </aside>
@@ -146,23 +150,26 @@
       <!-- 一键奇观直达胶囊坞（镜头+透镜+图层联合编排） -->
       <div class="hotspot-bar only-observatory" id="hotspot-bar" role="region" aria-label="行星火山奇观速达">
         <span class="hotspot-kicker">奇观直达</span>
-        <button type="button" class="hotspot-chip is-featured" id="btn-specimen-chip" title="尔塔阿雷写实标本：真实 Copernicus DEM 高程 + 摄影测量渲染 + 内外剖面">
-          <i>◈</i>尔塔阿雷写实标本
+        <button type="button" class="hotspot-chip is-featured" id="btn-cutaway-chip" title="剖开三维地球展示 5400°C 内核、外核与深部地幔热柱 (快捷键 X)">
+          <i>◐</i>三维地核解剖
+        </button>
+        <button type="button" class="hotspot-chip is-cyan" id="btn-climate-chip" title="开启行星气候沙盒：多火山并发引爆与 1816 无夏之年/火山严冬推演">
+          <i>❄</i>火山严冬沙盒
+        </button>
+        <button type="button" class="hotspot-chip" id="btn-cruise-chip" title="极低轨倾斜地平线视角沿环太平洋火环自动掠飞巡航 (快捷键 C)">
+          <i>✈</i>火环低轨掠飞
+        </button>
+        <button type="button" class="hotspot-chip" id="btn-specimen-chip" title="尔塔阿雷写实标本：真实 Copernicus DEM 高程 + 摄影测量渲染 + 内外剖面">
+          <i>◈</i>尔塔阿雷标本
         </button>
         <button type="button" class="hotspot-chip" data-hotspot="ring-of-fire" title="切换黑曜地幔透视 + 3D 海拔光柱 + 流光俯冲带">
           <i>◆</i>火环地幔透视
         </button>
-        <button type="button" class="hotspot-chip" data-hotspot="tonga-shock" title="飞抵洪阿汤加并激发 VEI 5 全球兰姆冲击波">
+        <button type="button" class="hotspot-chip" data-hotspot="tonga-shock" title="飞抵洪阿汤加并激发全球兰姆冲击波">
           <i>◎</i>2022 汤加巨爆
         </button>
         <button type="button" class="hotspot-chip" data-hotspot="vesuvius" title="飞抵那不勒斯湾维苏威火山">
           <i>▲</i>庞贝·维苏威
-        </button>
-        <button type="button" class="hotspot-chip" data-hotspot="afar-rift" title="飞抵东非阿法尔裂谷永久熔岩湖尔塔阿雷">
-          <i>✦</i>东非熔岩湖
-        </button>
-        <button type="button" class="hotspot-chip" data-hotspot="changbaishan" title="全域科考地形观测长白山天池破火山口">
-          <i>◈</i>长白山天池
         </button>
       </div>
 
@@ -254,6 +261,95 @@
       <!-- 右侧火山档案与地球物理面板 -->
       <section class="detail only-observatory" id="detail" aria-hidden="true" aria-label="火山详情"></section>
 
+      <!-- 三维地核解剖空间投影标签与剖面控制舱 -->
+      <div class="cutaway-callouts" id="cutaway-callouts" hidden aria-hidden="true"></div>
+      <div class="cutaway-hud" id="cutaway-hud" hidden role="region" aria-label="行星地核解剖控制条">
+        <span class="cutaway-dot" aria-hidden="true"></span>
+        <div class="cutaway-hud-info">
+          <strong id="cutaway-hud-title">三维行星内部解剖 · 6,371 km 地心直视</strong>
+          <small id="cutaway-hud-sub">固体内核 5,400°C · 液态外核发电机 · 八大核幔边界超级地幔柱（点击任意火山自动对齐其深部通道）</small>
+        </div>
+        <label class="cutaway-slider-wrap" title="旋转三维剖切子午面经度">
+          <span>剖面经度</span>
+          <input type="range" id="cutaway-azimuth" min="-180" max="180" value="136" step="1" />
+        </label>
+        <button type="button" class="sim-stop-btn" id="cutaway-view-btn" title="回正最佳剖面立体观测角">对准切面</button>
+        <button type="button" class="sim-stop-btn" id="cutaway-close-btn">闭合地球</button>
+      </div>
+
+      <!-- 行星气候与火山严冬多火山沙盒控制台 -->
+      <aside class="climate-hud" id="climate-hud" hidden role="region" aria-label="行星气候与火山严冬推演台">
+        <header class="climate-head">
+          <div>
+            <span class="climate-kicker">VOLCANIC WINTER SANDBOX · 教学模型</span>
+            <h3>行星平流层气溶胶与气候推演</h3>
+          </div>
+          <button type="button" class="icon-btn climate-close" id="climate-close" aria-label="关闭气候沙盒">×</button>
+        </header>
+        <div class="climate-presets" id="climate-presets" role="group" aria-label="经典气候情景预设"></div>
+        <div class="climate-chain-bar" id="climate-chain-bar"></div>
+        <div class="climate-kpis">
+          <div class="climate-kpi is-cool">
+            <span>全球地表均温距平</span>
+            <b id="climate-dt">-0.00°C</b>
+            <small id="climate-peak">峰值 —</small>
+          </div>
+          <div class="climate-kpi">
+            <span>平流层 SO₂ 注入</span>
+            <b id="climate-so2">0 Mt</b>
+            <small id="climate-dim">日照削减 0%</small>
+          </div>
+          <div class="climate-kpi">
+            <span>顶层辐射强迫</span>
+            <b id="climate-forcing">0.0 W/m²</b>
+            <small id="climate-aod">全球 AOD 0.00</small>
+          </div>
+        </div>
+        <div class="climate-hemi">
+          <div class="climate-hemi-row">
+            <span>北半球气溶胶光学厚度 (NH)</span>
+            <i class="hemi-track"><b id="climate-nh-bar"></b></i>
+            <em id="climate-nh-val">0.00</em>
+          </div>
+          <div class="climate-hemi-row">
+            <span>南半球气溶胶光学厚度 (SH)</span>
+            <i class="hemi-track"><b id="climate-sh-bar"></b></i>
+            <em id="climate-sh-val">0.00</em>
+          </div>
+        </div>
+        <div class="climate-curve-slot" id="climate-curve-slot"></div>
+        <div class="climate-scrubber">
+          <button type="button" class="timeline-play climate-play" id="climate-play" aria-label="播放60个月气候演化">❚❚</button>
+          <div class="climate-range-wrap">
+            <div class="climate-range-head">
+              <span>喷发后演化时间轴</span>
+              <b id="climate-month-label">第 +0 个月</b>
+            </div>
+            <input type="range" id="climate-month-range" min="0" max="60" value="0" step="1" aria-label="喷发后月数" />
+          </div>
+        </div>
+        <div class="climate-impact" id="climate-impact"></div>
+      </aside>
+
+      <!-- 极低轨火环地平线掠飞航电 HUD -->
+      <div class="cruise-hud" id="cruise-hud" hidden role="region" aria-label="极低轨地平线掠飞巡航舱">
+        <div class="cruise-hud-top">
+          <span class="cruise-badge">LOW-ORBIT HORIZON SKIM</span>
+          <div class="cruise-routes" id="cruise-routes" role="group" aria-label="选择巡航火环航线"></div>
+          <div class="cruise-actions">
+            <button type="button" class="sim-stop-btn" id="cruise-pause">暂停</button>
+            <button type="button" class="sim-stop-btn" id="cruise-speed">1×</button>
+            <button type="button" class="sim-stop-btn is-danger" id="cruise-exit">退出掠飞</button>
+          </div>
+        </div>
+        <div class="cruise-telemetry-row">
+          <div class="cruise-metric"><span>航向 HDG</span><b id="cruise-hdg">145°</b></div>
+          <div class="cruise-metric"><span>轨道高度</span><b id="cruise-alt">1,490 KM</b></div>
+          <div class="cruise-metric is-wide"><span>当前掠过火脉航点</span><b id="cruise-wp">—</b></div>
+          <div class="cruise-metric is-wide"><span>前方地平线下一坐标</span><b id="cruise-next">—</b></div>
+        </div>
+      </div>
+
       <!-- 模拟推演悬浮状态条 -->
       <div class="sim-banner" id="sim-banner" hidden role="status" aria-live="polite">
         <span class="sim-pulse-dot" aria-hidden="true"></span>
@@ -308,11 +404,12 @@
           <div class="style-seg" id="style-switcher" role="group" aria-label="3D 火山图层形态">
             <button class="seg-btn is-on" data-visual-style="markers" type="button" title="经典发光火山标点 (快捷键 1)">星火</button>
             <button class="seg-btn" data-visual-style="spikes" type="button" title="按真实海拔高度生长的 3D 岩浆光柱 (快捷键 2)">3D 光柱</button>
-            <button class="seg-btn" data-visual-style="heatmap" type="button" title="环太平洋火环与裂谷带热力场 (快捷键 3)">火环热力</button>
+            <button class="seg-btn" data-visual-style="heatmap" type="button" title="环太平洋火环与裂谷带热力场 (快捷键 3)">热力</button>
           </div>
 
-          <button class="chip" id="toggle-plates" type="button" aria-pressed="false" title="橙红=俯冲消亡海沟 · 青蓝=洋中脊/断层 (快捷键 P)">板块流光</button>
-          <button class="chip" id="toggle-grid" type="button" aria-pressed="false" title="全息天体经纬坐标网 (快捷键 G)">经纬网</button>
+          <button class="chip chip-cutaway" id="toggle-cutaway" type="button" aria-pressed="false" title="三维剖开地球直视 5400°C 内核、地幔对流与火山深部通道 (快捷键 X)">◐ 地核</button>
+          <button class="chip" id="toggle-plates" type="button" aria-pressed="false" title="橙红=俯冲消亡海沟 · 青蓝=洋中脊/断层 (快捷键 P)">板块</button>
+          <button class="chip" id="toggle-grid" type="button" aria-pressed="false" title="全息天体经纬坐标网 (快捷键 G)">经纬</button>
           <button class="chip" id="toggle-audio" type="button" aria-pressed="false" title="合成深空地幔轰鸣与交互声纳 (快捷键 M)">声景</button>
 
           <!-- 次级光学与昼夜参数收纳舱，彻底告别按钮堆砌 -->

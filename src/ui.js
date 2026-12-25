@@ -32,6 +32,7 @@ import { magmaFingerprint, petrogenesisGroups } from './petrology.js';
 import { buildThemes } from './themes.js';
 import { LavaRunGame } from './game.js';
 import { CommandGame } from './commandGame.js';
+import { SeismicMonitor, deriveSeismicProfile } from './seismic.js';
 
 const BASE = import.meta.env.BASE_URL;
 const PAGE_SIZE = 80;
@@ -121,6 +122,10 @@ export class UI {
     onThemeSelect,
     onHighlightGroup,
     onModel,
+    onCutawayFocus,
+    getCutawayActive,
+    onChainAddEruption,
+    onOpenClimateSandbox,
     meta
   }) {
     this.list = list;
@@ -159,6 +164,13 @@ export class UI {
     this.onThemeSelect = onThemeSelect || null;
     this.onHighlightGroup = onHighlightGroup || null;
     this.onModel = onModel || null;
+    this.onCutawayFocus = onCutawayFocus || null;
+    this.getCutawayActive = getCutawayActive || (() => false);
+    this.onChainAddEruption = onChainAddEruption || null;
+    this.onOpenClimateSandbox = onOpenClimateSandbox || null;
+    this.seismic = new SeismicMonitor({
+      onAcousticPulse: (regime, amp) => this.getAudio()?.playSeismicPulse?.(regime, amp)
+    });
     this.meta = meta || null;
     this.loadSummaries = loadSummaries || null;
     this.loadDetails = loadDetails || (() => Promise.resolve({}));
@@ -497,6 +509,38 @@ export class UI {
       if (e.target.closest('[data-action="model"]')) {
         const v = this.list.find((x) => x.id === this.selectedId);
         if (v) this.onModel?.(v);
+        return;
+      }
+      if (e.target.closest('[data-action="cutaway-focus"]')) {
+        const v = this.list.find((x) => x.id === this.selectedId);
+        if (v) {
+          this.onCutawayFocus?.(v);
+          if (this.detailView !== 'geophysics') this.setDetailView('geophysics');
+          else this._renderGeophysicsPane(v);
+        }
+        return;
+      }
+      if (e.target.closest('[data-action="seismic-sonar"]')) {
+        const btn = e.target.closest('[data-action="seismic-sonar"]');
+        const on = this.seismic.setSonar(!this.seismic.sonarEnabled);
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', String(on));
+        btn.textContent = on ? '◉ 声纳监听中' : '◉ 声纳监听';
+        return;
+      }
+      if (e.target.closest('[data-action="seismic-pulse"]')) {
+        this.seismic.injectPulse();
+        return;
+      }
+      if (e.target.closest('[data-action="sim-chain-add"]')) {
+        if (this.currentV) {
+          this.onChainAddEruption?.(this.currentV, this.simVei);
+          this._renderGeophysicsPane(this.currentV);
+        }
+        return;
+      }
+      if (e.target.closest('[data-action="open-climate-hud"]')) {
+        this.onOpenClimateSandbox?.(this.currentV, this.simVei);
         return;
       }
       if (e.target.closest('[data-action="archive"]')) {
@@ -1177,6 +1221,7 @@ export class UI {
     for (const pane of this.el.detail.querySelectorAll('[data-detail-view]')) {
       pane.hidden = pane.dataset.detailView !== target;
     }
+    if (target !== 'geophysics') this.seismic.stopLoop();
     if (target === 'petrology' && this.currentV) this._renderPetrologyPane(this.currentV);
     if (target === 'geophysics' && this.currentV) {
       const v = this.currentV;
@@ -1360,6 +1405,7 @@ export class UI {
     this._syncSidebarInert();
 
     if (!v) {
+      this.seismic.stopLoop();
       this.detailOpen = false;
       document.body.classList.remove('detail-open');
       this.el.detail.classList.remove('is-open');
@@ -1468,6 +1514,7 @@ export class UI {
             <button class="btn ${hasArchive ? 'btn-gold' : 'btn-ghost'}" type="button" data-action="archive">${hasArchive ? '✦ 深度档案' : '深度档案'}</button>
           </div>
           <div class="actions-secondary">
+            <button class="mini-action mini-action-cut" type="button" data-action="cutaway-focus" title="沿本火山经线剖开三维地球，直视地核与深部岩浆通道">◐ 地核根系</button>
             <button class="mini-action ${isFav ? 'is-fav' : ''}" type="button" data-action="favorite">${isFav ? '★ 已星标' : '☆ 星标'}</button>
             <button class="mini-action" type="button" data-action="compare">双山对比</button>
             <button class="mini-action" type="button" data-action="copy-link">分享深链</button>
@@ -1585,20 +1632,57 @@ export class UI {
     const wind = getWindBelt(v.la);
     const simState = this.getSimulationState();
     const isThisSimulating = simState.active && simState.volcanoId === v.id;
+    const cutawayOn = Boolean(this.getCutawayActive?.());
+    const seis = deriveSeismicProfile(v);
+    const sonarOn = this.seismic.sonarEnabled;
     const neighbors = this._computeNeighbors(v, 650, 5);
 
     host.innerHTML = `
+      <div class="cutaway-inline-bar">
+        <div>
+          <strong>三维行星地核与深部通道解剖</strong>
+          <small>沿 ${esc(v.zh || v.n)} 经线切开地球，透视俯冲板片或地幔热柱</small>
+        </div>
+        <button type="button" class="btn ${cutawayOn ? 'btn-gold' : 'btn-primary'}" data-action="cutaway-focus">
+          ${cutawayOn ? '◐ 已对齐剖面' : '◐ 剖开三维地球'}
+        </button>
+      </div>
+
+      <section class="block seismic-card">
+        <div class="seismic-head">
+          <div>
+            <span class="sim-badge">VOLCANIC SEISMOGRAPH · 火脉地震声纳台</span>
+            <h3>${esc(seis.regimeZh)}</h3>
+          </div>
+          <span class="sim-tag-caveat">教学合成信号</span>
+        </div>
+        <canvas class="seismic-canvas" id="detail-seismic-canvas" aria-label="火山速度波形与16频段实时频谱"></canvas>
+        <div class="seismic-meta">
+          <span>台站 <b>${esc(seis.stationCode)}</b></span>
+          <span>主频 <b>${seis.dominantHz} Hz</b></span>
+          <span>约化位移 D<sub>R</sub> <b>${seis.reducedDispCm2} cm²</b></span>
+          <span>SiO₂ <b>~${seis.inferredSio2}%</b></span>
+        </div>
+        <p class="seismic-desc">${esc(seis.desc)}</p>
+        <div class="seismic-actions">
+          <button type="button" class="btn btn-ghost ${sonarOn ? 'is-on' : ''}" data-action="seismic-sonar" aria-pressed="${sonarOn}">
+            ${sonarOn ? '◉ 声纳监听中' : '◉ 声纳监听'}
+          </button>
+          <button type="button" class="btn btn-ghost" data-action="seismic-pulse">⚡ 激发深部脉动</button>
+        </div>
+      </section>
+
       ${svgHtml}
 
       <section class="block sim-lab-card">
         <div class="sim-lab-head">
           <div>
-            <span class="sim-badge">3D PLANETARY SIMULATOR</span>
-            <h3>全球兰姆冲击波与风带扩散推演</h3>
+            <span class="sim-badge">3D PLANETARY &amp; CLIMATE SIMULATOR</span>
+            <h3>兰姆冲击波与「火山严冬」气候沙盒</h3>
           </div>
           <span class="sim-tag-caveat">教学物理推演 · 非实时预测</span>
         </div>
-        <p class="sim-desc">在三维地球上推演该坐标发生不同 VEI 爆发量级时的<strong>兰姆大气压力波球面环绕</strong>、<strong>三级测地线灾害圈</strong>及<strong>平流层气溶胶沿行星风带跨洋输送</strong>。</p>
+        <p class="sim-desc">在三维地球推演不同 VEI 爆发时的<strong>兰姆大气压力波</strong>、<strong>跨风带灰羽</strong>，或将该火山<strong>叠加注入 60 个月全球火山严冬气候沙盒</strong>（支持最多 5 座火山连锁并发）。</p>
 
         <div class="vei-selector" role="group" aria-label="选择推演 VEI 等级">
           ${[4, 5, 6, 7, 8].map((lvl) => `
@@ -1617,12 +1701,19 @@ export class UI {
           <div class="wide"><dt>同量级历史参照</dt><dd>${esc(spec.analog)}</dd></div>
         </dl>
 
-        <div class="sim-actions">
+        <div class="sim-actions sim-actions-stack">
+          <div class="sim-actions-row">
+            <button type="button" class="btn btn-primary" data-action="sim-start">
+              ${isThisSimulating ? '重新激发单源冲击波' : `启动 VEI ${this.simVei} 球面推演`}
+            </button>
+            <button type="button" class="btn btn-cyan" data-action="sim-chain-add" title="将当前火山加入多火山连锁气候降温沙盒">
+              ❄ 叠加至火山严冬沙盒
+            </button>
+          </div>
           ${
-            isThisSimulating
-              ? `<button type="button" class="btn btn-primary" data-action="sim-start">重新激发兰姆冲击波</button>
-                 <button type="button" class="btn btn-ghost" data-action="sim-stop">终止推演</button>`
-              : `<button type="button" class="btn btn-primary" data-action="sim-start">启动 VEI ${this.simVei} 三维球面推演</button>`
+            simState.active
+              ? `<button type="button" class="btn btn-ghost" data-action="sim-stop">终止当前推演并恢复大气</button>`
+              : `<button type="button" class="btn btn-ghost" data-action="open-climate-hud">打开 1815「无夏之年」与多火山气候控制台 →</button>`
           }
         </div>
       </section>
@@ -1654,6 +1745,9 @@ export class UI {
             : '<div class="video-placeholder">半径 650 km 内无其他全新世火山（典型孤立大洋热点火山）。</div>'
         }
       </section>`;
+
+    const seisCanvas = host.querySelector('#detail-seismic-canvas');
+    if (seisCanvas) this.seismic.attach(seisCanvas, v);
   }
 
   /* ---------- 知识词典、深度档案、火山护照、侦探挑战 ---------- */

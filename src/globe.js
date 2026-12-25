@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { haversineKm } from './coords.js';
+import { CUTAWAY_GLSL_PARS, PlanetaryCutaway } from './planetaryCutaway.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -113,6 +114,9 @@ export class Globe {
     this.lens = 'orbit'; // 'orbit' | 'magma' | 'relief'
     this._lensMix = { magma: 0, relief: 0 };
     this._lensTarget = { magma: 0, relief: 0 };
+    this._climateState = { nhAod: 0, shAod: 0, coolingC: 0 };
+    this._climateTarget = { nhAod: 0, shAod: 0, coolingC: 0 };
+    this._externalCameraActive = false;
     this.userData = {};
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -167,6 +171,7 @@ export class Globe {
 
     this._buildLights();
     this._buildCosmos();
+    this.cutaway = new PlanetaryCutaway(this);
     this._buildEarth();
     this._buildAtmosphere();
     this._buildAurora();
@@ -412,8 +417,12 @@ export class Globe {
     });
 
     this.earthUniforms = {
+      ...this.cutaway.sharedUniforms,
       uMagmaLens: { value: 0 },
       uReliefLens: { value: 0 },
+      uClimateCooling: { value: 0 },
+      uNhAerosol: { value: 0 },
+      uShAerosol: { value: 0 },
       uTime: { value: 0 },
       uSunWorld: { value: this.sunDir.clone() },
       uWaterMask: { value: null },
@@ -441,8 +450,12 @@ export class Globe {
         .replace(
           '#include <common>',
           `#include <common>
+           ${CUTAWAY_GLSL_PARS}
            uniform float uMagmaLens;
            uniform float uReliefLens;
+           uniform float uClimateCooling;
+           uniform float uNhAerosol;
+           uniform float uShAerosol;
            uniform float uTime;
            uniform vec3 uSunWorld;
            uniform sampler2D uWaterMask;
@@ -470,7 +483,8 @@ export class Globe {
         )
         .replace(
           '#include <dithering_fragment>',
-          `#include <dithering_fragment>
+          `if (isInsideCutawayWedge(vWorldPos)) discard;
+           #include <dithering_fragment>
            vec3 baseTex = texture2D(map, vMapUv).rgb;
            float waterVal = uHasWaterMask > 0.5 ? texture2D(uWaterMask, vMapUv).r : clamp((baseTex.b - baseTex.r) * 2.5, 0.0, 1.0);
            float landMask = 1.0 - smoothstep(0.25, 0.65, waterVal);
@@ -485,7 +499,6 @@ export class Globe {
 
            // 2) 全域科考地形透镜：消除背光黑夜遮挡，强化山脉与海沟高程对比
            if (uReliefLens > 0.001) {
-             float topoLum = dot(baseTex, vec3(0.33, 0.45, 0.22));
              vec3 reliefCol = mix(baseTex * 1.12, vec3(0.10, 0.22, 0.36) + baseTex * 0.82, 0.18);
              reliefCol *= (0.82 + 0.32 * max(dot(normW, viewDirW), 0.0));
              gl_FragColor.rgb = mix(gl_FragColor.rgb, reliefCol, uReliefLens);
@@ -494,27 +507,49 @@ export class Globe {
            // 3) 黑曜地幔透视透镜 (Obsidian Magma Core X-Ray)
            if (uMagmaLens > 0.001) {
              float lum = dot(baseTex, vec3(0.299, 0.587, 0.114));
-             // 暗黑玄武岩陆块 + 深渊黑曜大洋
              vec3 abyssOcean = vec3(0.012, 0.018, 0.032) + vec3(0.01, 0.035, 0.06) * lum;
              vec3 basaltLand = vec3(0.042, 0.038, 0.046) + vec3(0.14, 0.085, 0.065) * pow(lum, 1.35);
              vec3 obsidian = mix(abyssOcean, basaltLand, landMask);
 
-             // 大陆边缘与高海拔山脊的微弱热流勾边
              float coastEdge = landMask * (1.0 - landMask) * 4.0;
              obsidian += vec3(0.55, 0.20, 0.08) * coastEdge * 0.42;
 
-             // 地壳深部地幔对流热脉纹理
              vec3 np = vWorldPos * 5.4;
              float nA = magmaNoise(np + vec3(0.0, uTime * 0.06, 0.0));
              float nB = magmaNoise(np * 2.3 - vec3(uTime * 0.04));
              float vein = pow(1.0 - abs(nA - 0.5) * 2.0, 7.0) * nB;
              obsidian += vec3(1.0, 0.32, 0.08) * vein * (0.32 + 0.45 * landMask);
 
-             // 边缘菲涅尔熔岩余晖
              float fresnel = pow(1.0 - max(dot(normW, viewDirW), 0.0), 3.0);
              obsidian += vec3(0.75, 0.22, 0.07) * fresnel * 0.28;
 
              gl_FragColor.rgb = mix(gl_FragColor.rgb, obsidian, uMagmaLens);
+           }
+
+           // 4) 行星气候沙盒：平流层硫酸盐气溶胶帷幕与火山严冬冰盖推进
+           float totalAod = uNhAerosol + uShAerosol;
+           if (totalAod > 0.004 || uClimateCooling > 0.02) {
+             float hemiW = smoothstep(-0.22, 0.22, normW.y);
+             float localAod = mix(uShAerosol, uNhAerosol, hemiW);
+             float latAbs = abs(asin(clamp(normW.y, -1.0, 1.0)));
+             float zonalBand = 0.72 + 0.28 * sin(latAbs * 18.0 - uTime * 0.4 + magmaNoise(vWorldPos * 4.0 + vec3(uTime * 0.08, 0.0, 0.0)) * 2.6);
+             float veil = clamp(localAod * 0.52 * zonalBand, 0.0, 0.68);
+             // 太阳直射削减 + 平流层灰蓝紫硫酸盐气溶胶漫射雾层
+             gl_FragColor.rgb *= (1.0 - veil * 0.36);
+             vec3 sulfateTint = mix(vec3(0.68, 0.76, 0.88), vec3(0.82, 0.54, 0.78), smoothstep(-0.22, 0.16, dot(normW, sunDirW)) * (1.0 - smoothstep(0.16, 0.5, dot(normW, sunDirW))));
+             gl_FragColor.rgb = mix(gl_FragColor.rgb, sulfateTint, veil * 0.38);
+
+             // 火山严冬陆地霜冻/冰雪反照率向中低纬推进
+             float coolNorm = clamp(uClimateCooling / 4.2, 0.0, 1.0);
+             float frostLat = mix(1.18, 0.46, coolNorm);
+             float frost = smoothstep(frostLat - 0.18, frostLat + 0.12, latAbs + magmaNoise(vWorldPos * 9.0) * 0.1) * landMask * smoothstep(0.08, 0.9, uClimateCooling);
+             gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.84, 0.91, 0.98), clamp(frost * 0.72, 0.0, 0.78));
+           }
+
+           // 5) 三维地核解剖切口处的炽热岩石圈焦边
+           float cutRim = cutawayEdgeGlow(vWorldPos);
+           if (cutRim > 0.001) {
+             gl_FragColor.rgb += vec3(1.0, 0.48, 0.14) * cutRim * 0.95;
            }`
         );
     };
@@ -522,13 +557,26 @@ export class Globe {
     this.earth = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 128), earthMat);
     this.scene.add(this.earth);
 
+    const patchCloudCutaway = (mat) => {
+      mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, this.cutaway.sharedUniforms);
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vCutWorldPos;')
+          .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvCutWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>\n${CUTAWAY_GLSL_PARS}\nvarying vec3 vCutWorldPos;`)
+          .replace('#include <dithering_fragment>', 'if (isInsideCutawayWedge(vCutWorldPos)) discard;\n#include <dithering_fragment>');
+      };
+      return mat;
+    };
+
     this.clouds = new THREE.Mesh(
       new THREE.SphereGeometry(1.012, 64, 64),
-      new THREE.MeshLambertMaterial({
+      patchCloudCutaway(new THREE.MeshLambertMaterial({
         transparent: true,
         opacity: 0.58,
         depthWrite: false
-      })
+      }))
     );
     this.clouds.visible = false;
     this.clouds.renderOrder = 1;
@@ -536,11 +584,11 @@ export class Globe {
 
     this.cloudsHigh = new THREE.Mesh(
       new THREE.SphereGeometry(1.0145, 64, 64),
-      new THREE.MeshLambertMaterial({
+      patchCloudCutaway(new THREE.MeshLambertMaterial({
         transparent: true,
         opacity: 0.12,
         depthWrite: false
-      })
+      }))
     );
     this.cloudsHigh.visible = false;
     this.cloudsHigh.renderOrder = 1;
@@ -550,6 +598,7 @@ export class Globe {
       new THREE.SphereGeometry(1.0008, 96, 96),
       new THREE.ShaderMaterial({
         uniforms: {
+          ...this.cutaway.sharedUniforms,
           uLights: { value: null },
           uSunDir: { value: new THREE.Vector3(1, 0, 0) },
           uFade: { value: 1 }
@@ -557,19 +606,25 @@ export class Globe {
         vertexShader: /* glsl */ `
           varying vec2 vUv;
           varying vec3 vNormal;
+          varying vec3 vWorldPos;
           void main() {
             vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
             vNormal = normalize(mat3(modelMatrix) * normal);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * viewMatrix * wp;
           }
         `,
         fragmentShader: /* glsl */ `
+          ${CUTAWAY_GLSL_PARS}
           uniform sampler2D uLights;
           uniform vec3 uSunDir;
           uniform float uFade;
           varying vec2 vUv;
           varying vec3 vNormal;
+          varying vec3 vWorldPos;
           void main() {
+            if (isInsideCutawayWedge(vWorldPos)) discard;
             float night = smoothstep(0.14, -0.2, dot(normalize(vNormal), normalize(uSunDir)));
             vec3 lights = texture2D(uLights, vUv).rgb;
             float lum = max(lights.r, max(lights.g, lights.b));
@@ -733,20 +788,25 @@ export class Globe {
       new THREE.SphereGeometry(1.0018, 96, 96),
       new THREE.ShaderMaterial({
         uniforms: {
+          ...this.cutaway.sharedUniforms,
           uColor: { value: new THREE.Color(0x5eb2ff) },
           uWarm: { value: new THREE.Color(0xff8446) },
           uNight: { value: new THREE.Color(0x16325c) },
           uSunPosition: { value: new THREE.Vector3(-3, 2, 3) },
-          uMagmaMode: { value: 0 }
+          uMagmaMode: { value: 0 },
+          uVolcanicViolet: { value: 0 }
         },
         vertexShader: /* glsl */ `
           uniform vec3 uSunPosition;
           varying vec3 vNormal;
           varying vec3 vViewPos;
           varying vec3 vWorldNormal;
+          varying vec3 vWorldPos;
           varying vec3 vSunDir;
           void main() {
-            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vec4 mv = viewMatrix * wp;
             vViewPos = -mv.xyz;
             vNormal = normalize(normalMatrix * normal);
             vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -755,22 +815,27 @@ export class Globe {
           }
         `,
         fragmentShader: /* glsl */ `
+          ${CUTAWAY_GLSL_PARS}
           uniform vec3 uColor;
           uniform vec3 uWarm;
           uniform vec3 uNight;
           uniform float uMagmaMode;
+          uniform float uVolcanicViolet;
           varying vec3 vNormal;
           varying vec3 vViewPos;
           varying vec3 vWorldNormal;
+          varying vec3 vWorldPos;
           varying vec3 vSunDir;
           void main() {
+            if (isInsideCutawayWedge(vWorldPos)) discard;
             float f = 1.0 - max(dot(normalize(vNormal), normalize(vViewPos)), 0.0);
             float sunDot = dot(normalize(vWorldNormal), normalize(vSunDir));
             float day = clamp(sunDot, 0.0, 1.0);
             float twilight = smoothstep(-0.18, 0.08, sunDot) * (1.0 - smoothstep(0.12, 0.58, sunDot));
-            float a = pow(f, 3.2) * (0.38 + day * 0.36 + twilight * 0.25);
+            float a = pow(f, 3.2) * (0.38 + day * 0.36 + twilight * 0.25 + uVolcanicViolet * 0.18);
             vec3 col = mix(uNight, uColor, smoothstep(-0.22, 0.35, sunDot));
-            col = mix(col, uWarm, twilight * 0.82);
+            vec3 twilightCol = mix(uWarm, vec3(0.86, 0.32, 0.72), clamp(uVolcanicViolet, 0.0, 1.0));
+            col = mix(col, twilightCol, twilight * 0.85);
             col = mix(col, vec3(1.0, 0.38, 0.14), uMagmaMode * 0.78);
             gl_FragColor = vec4(col * a, 1.0);
           }
@@ -797,13 +862,13 @@ export class Globe {
           uMagmaMode: { value: 0 }
         },
         vertexShader: /* glsl */ `
-          varying vec3 vViewPos;
+          varying vec3 vWorldPos;
           varying vec3 vWorldNormal;
           void main() {
-            vec4 mv = modelViewMatrix * vec4(position, 1.0);
-            vViewPos = mv.xyz;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
             vWorldNormal = normalize(mat3(modelMatrix) * normal);
-            gl_Position = projectionMatrix * mv;
+            gl_Position = projectionMatrix * viewMatrix * wp;
           }
         `,
         fragmentShader: /* glsl */ `
@@ -813,13 +878,15 @@ export class Globe {
           uniform float uRadius;
           uniform vec3 uSunDir;
           uniform float uMagmaMode;
-          varying vec3 vViewPos;
+          varying vec3 vWorldPos;
           varying vec3 vWorldNormal;
           void main() {
-            float d = length(vViewPos.xy);
-            float dEarth = sqrt(max(1.0 - 1.0 / (uCamDist * uCamDist), 0.0));
-            float dAtm = uRadius * sqrt(max(1.0 - (uRadius * uRadius) / (uCamDist * uCamDist), 0.0));
-            float t = clamp((dAtm - d) / max(dAtm - dEarth, 1e-4), 0.0, 1.0);
+            // 使用世界空间视线到地心的真实碰撞参数 b = |C × R|，在任意倾角掠飞视角下均完美贴合球面地平线
+            vec3 rayDir = normalize(vWorldPos - cameraPosition);
+            if (dot(-cameraPosition, rayDir) <= 0.0) discard;
+            float b = length(cross(cameraPosition, rayDir));
+            if (b >= uRadius) discard;
+            float t = clamp((uRadius - b) / max(uRadius - 1.0, 1e-4), 0.0, 1.0);
             float sunDot = dot(normalize(vWorldNormal), normalize(uSunDir));
             float sunBoost = mix(0.55 + 0.45 * smoothstep(-0.4, 0.7, sunDot), 0.85, uMagmaMode);
             float twilight = smoothstep(-0.25, 0.05, sunDot) * (1.0 - smoothstep(0.1, 0.55, sunDot));
@@ -1121,6 +1188,7 @@ export class Globe {
 
       const material = new THREE.ShaderMaterial({
         uniforms: {
+          ...this.cutaway.sharedUniforms,
           uTime: { value: 0 },
           uSubductionColor: { value: new THREE.Color(0xff5a28) },
           uRiftColor: { value: new THREE.Color(0x3ce4ff) }
@@ -1131,8 +1199,10 @@ export class Globe {
           varying float vArc;
           varying float vKind;
           varying float vFacing;
+          varying vec3 vWorldPos;
           void main() {
             vec4 world = modelMatrix * vec4(position, 1.0);
+            vWorldPos = world.xyz;
             vec3 n = normalize(world.xyz);
             vec3 v = normalize(cameraPosition - world.xyz);
             vFacing = smoothstep(-0.08, 0.22, dot(n, v));
@@ -1142,14 +1212,16 @@ export class Globe {
           }
         `,
         fragmentShader: /* glsl */ `
+          ${CUTAWAY_GLSL_PARS}
           uniform float uTime;
           uniform vec3 uSubductionColor;
           uniform vec3 uRiftColor;
           varying float vArc;
           varying float vKind;
           varying float vFacing;
+          varying vec3 vWorldPos;
           void main() {
-            if (vFacing <= 0.01) discard;
+            if (vFacing <= 0.01 || isInsideCutawayWedge(vWorldPos)) discard;
             vec3 baseCol = mix(uRiftColor, uSubductionColor, vKind);
             float wave = pow(0.5 + 0.5 * sin(vArc * 26.0 - uTime * 2.1), 5.0);
             vec3 col = mix(baseCol, vec3(1.0, 0.92, 0.8), wave * 0.65);
@@ -1225,7 +1297,42 @@ export class Globe {
     if (immediate) this.viewShift = px;
   }
 
+  /** 注入行星气候沙盒状态（平流层硫酸盐光学厚度与全球降温距平 °C） */
+  setClimateState({ nhAod = 0, shAod = 0, coolingC = 0 } = {}) {
+    this._climateTarget.nhAod = Math.max(0, Number(nhAod) || 0);
+    this._climateTarget.shAod = Math.max(0, Number(shAod) || 0);
+    this._climateTarget.coolingC = Math.max(0, Math.abs(Number(coolingC) || 0));
+  }
+
+  /** 启用外部航天器姿态接管（极低轨地平线掠飞巡航） */
+  setExternalCameraPose(eyePos, lookAtPos, upVec) {
+    this.tween = null;
+    this._externalCameraActive = true;
+    this.controls.enabled = false;
+    this.camera.position.copy(eyePos);
+    if (upVec) this.camera.up.copy(upVec);
+    this.camera.lookAt(lookAtPos);
+  }
+
+  /** 解除外部相机姿态接管并平滑恢复轨道球心控制 */
+  clearExternalCameraPose() {
+    if (!this._externalCameraActive) return;
+    this._externalCameraActive = false;
+    this.camera.up.set(0, 1, 0);
+    const dist = THREE.MathUtils.clamp(this.camera.position.length(), 1.45, 3.6);
+    this.camera.position.normalize().multiplyScalar(dist);
+    this.controls.target.set(0, 0, 0);
+    this.camera.lookAt(0, 0, 0);
+    this.controls.enabled = true;
+    this.controls.update();
+  }
+
+  isVectorClippedByCutaway(vec3) {
+    return this.cutaway ? this.cutaway.isVectorClipped(vec3) : false;
+  }
+
   flyTo(lat, lon, { distance = 1.85, duration } = {}) {
+    if (this._externalCameraActive) this.clearExternalCameraPose();
     const cam = this.camera;
     const startDir = cam.position.clone().normalize();
     const startDist = cam.position.length();
@@ -1379,29 +1486,36 @@ export class Globe {
     this.elapsed += dt;
     const cam = this.camera;
 
-    if (this.tween) {
-      const tw = this.tween;
-      const t = Math.min((performance.now() - tw.start) / tw.dur, 1);
-      const e = easeInOutCubic(t);
-      _tweenQuat.copy(tw.qId).slerp(tw.q, e);
-      _tweenDir.copy(tw.startDir).applyQuaternion(_tweenQuat)
-        .multiplyScalar(THREE.MathUtils.lerp(tw.startDist, tw.endDist, e));
-      cam.position.copy(_tweenDir);
-      cam.lookAt(0, 0, 0);
-      if (t >= 1) {
-        this.tween = null;
-        if (tw.intro) this._introPlaying = false;
-        if (tw.restoreAutoRotateAfterTween !== undefined) {
-          this.setAutoRotate(tw.restoreAutoRotateAfterTween);
+    if (!this._externalCameraActive) {
+      if (this.tween) {
+        const tw = this.tween;
+        const t = Math.min((performance.now() - tw.start) / tw.dur, 1);
+        const e = easeInOutCubic(t);
+        _tweenQuat.copy(tw.qId).slerp(tw.q, e);
+        _tweenDir.copy(tw.startDir).applyQuaternion(_tweenQuat)
+          .multiplyScalar(THREE.MathUtils.lerp(tw.startDist, tw.endDist, e));
+        cam.position.copy(_tweenDir);
+        cam.lookAt(0, 0, 0);
+        if (t >= 1) {
+          this.tween = null;
+          if (tw.intro) this._introPlaying = false;
+          if (tw.restoreAutoRotateAfterTween !== undefined) {
+            this.setAutoRotate(tw.restoreAutoRotateAfterTween);
+          }
         }
       }
+      this.controls.update();
     }
-    this.controls.update();
 
-    // 平滑过渡星球视觉透镜权重
+    this.cutaway?.update(dt, this.elapsed);
+
+    // 平滑过渡星球视觉透镜与气候沙盒气溶胶状态
     const lerpSpeed = Math.min(1, dt * 4.8);
     this._lensMix.magma += (this._lensTarget.magma - this._lensMix.magma) * lerpSpeed;
     this._lensMix.relief += (this._lensTarget.relief - this._lensMix.relief) * lerpSpeed;
+    this._climateState.nhAod += (this._climateTarget.nhAod - this._climateState.nhAod) * lerpSpeed;
+    this._climateState.shAod += (this._climateTarget.shAod - this._climateState.shAod) * lerpSpeed;
+    this._climateState.coolingC += (this._climateTarget.coolingC - this._climateState.coolingC) * lerpSpeed;
     const magmaW = this._lensMix.magma;
     const reliefW = this._lensMix.relief;
 
@@ -1416,6 +1530,9 @@ export class Globe {
     if (this.earthUniforms) {
       this.earthUniforms.uMagmaLens.value = magmaW;
       this.earthUniforms.uReliefLens.value = reliefW;
+      this.earthUniforms.uClimateCooling.value = this._climateState.coolingC;
+      this.earthUniforms.uNhAerosol.value = this._climateState.nhAod;
+      this.earthUniforms.uShAerosol.value = this._climateState.shAod;
       this.earthUniforms.uTime.value = this.elapsed;
       this.earthUniforms.uSunWorld.value.copy(this.sunDir);
     }
@@ -1423,6 +1540,7 @@ export class Globe {
     if (this.rim) {
       this.rim.material.uniforms.uSunPosition.value.copy(this.sun.position);
       this.rim.material.uniforms.uMagmaMode.value = magmaW;
+      this.rim.material.uniforms.uVolcanicViolet.value = Math.min(1, (this._climateState.nhAod + this._climateState.shAod) * 0.9);
     }
     if (this.halo) {
       this.halo.material.uniforms.uSunDir.value.copy(this.sunDir);

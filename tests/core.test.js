@@ -14,6 +14,12 @@ import { magmaFingerprint, petrogenesisGroups, parseTectonic } from '../src/petr
 import { buildThemes, THEME_DEFS } from '../src/themes.js';
 import { isSpecimenId, SPECIMEN_IDS } from '../src/specimenRenderer.js';
 import { SIM, createSimState, stepSim, applyAction, siteAt, alertLevel } from '../src/commandSim.js';
+import * as THREE from 'three';
+import { EARTH_LAYERS, MANTLE_SUPERPLUMES, classifyDeepPlumbing, computeCutawayBasis, isPointInCutawayWedge } from '../src/planetaryCutaway.js';
+import { CLIMATE_PRESETS, ClimateSandbox, assessClimateImpact, estimateSo2Megatons, partitionHemispheres, simulateClimateTimeline } from '../src/climateSandbox.js';
+import { deriveSeismicProfile, sampleSeismicWave } from '../src/seismic.js';
+import { CRUISE_ROUTES, computeHeadingDeg, computeHorizonPose } from '../src/orbitalCruise.js';
+import { latLonToVector3 } from '../src/globe.js';
 
 describe('坐标工具', () => {
   it('同一点距离为零', () => {
@@ -562,5 +568,112 @@ describe('火脉急报 · 应急指挥推演', () => {
     expect(stepGame(s, 0.02, {}).some((e) => e.type === 'shield')).toBe(true);
     expect(s.lives).toBe(3);
     expect(s.shield).toBe(0);
+  });
+});
+
+describe('史诗级升级：行星地核解剖、火山严冬气候沙盒、地震声纳与极低轨掠飞', () => {
+  it('地球内部圈层半径连续闭合且正交剖切楔体精准保留紧邻悬崖侧火山', () => {
+    expect(EARTH_LAYERS[0].rMin).toBe(0);
+    expect(EARTH_LAYERS[EARTH_LAYERS.length - 1].rMax).toBe(1);
+    for (let i = 1; i < EARTH_LAYERS.length; i++) {
+      expect(EARTH_LAYERS[i].rMin).toBeCloseTo(EARTH_LAYERS[i - 1].rMax, 3);
+    }
+    expect(MANTLE_SUPERPLUMES.length).toBeGreaterThanOrEqual(8);
+
+    const basis = computeCutawayBasis(140, 1);
+    expect(basis.e1.dot(basis.e2)).toBeCloseTo(0, 6);
+
+    // 维苏威经度 14.4°E，切面取 16.4°E 时火山本身不被剖除，而切面内侧 (14.4+45°E, 30°N) 处于剖除楔体内
+    const cutState = { progress: 1, azimuthDeg: 16.4, hemisphere: 1 };
+    expect(isPointInCutawayWedge(40.82, 14.43, cutState)).toBe(false);
+    expect(isPointInCutawayWedge(30, 60, cutState)).toBe(true);
+    expect(isPointInCutawayWedge(30, 60, { progress: 0, azimuthDeg: 16.4, hemisphere: 1 })).toBe(false);
+
+    expect(classifyDeepPlumbing({ ts: 'Subduction zone / Continental crust (> 25 km)' }).kind).toBe('subduction');
+    expect(classifyDeepPlumbing({ ts: 'Rift zone / Oceanic crust (< 15 km)' }).kind).toBe('rift');
+    expect(classifyDeepPlumbing({ ts: 'Intraplate / Oceanic crust (< 15 km)' }).kind).toBe('plume');
+  });
+
+  it('气候沙盒复现皮纳图博 (~-0.5°C)、坦博拉无夏之年 (~-1.3°C) 与高纬半球不对称效应', () => {
+    const pinatubo = { id: '273083', la: 15.13, lo: 120.35, ts: 'Subduction zone' };
+    const tambora = { id: '264040', la: -8.25, lo: 118.0, ts: 'Subduction zone' };
+    const grimsvotn = { id: '373010', la: 64.42, lo: -17.33, ts: 'Rift zone' };
+
+    expect(estimateSo2Megatons(pinatubo, 6)).toBeGreaterThan(18);
+    expect(estimateSo2Megatons(tambora, 7)).toBeGreaterThan(55);
+
+    const tropPart = partitionHemispheres(-8.25);
+    expect(tropPart.nh).toBeGreaterThan(0.35);
+    expect(tropPart.sh).toBeGreaterThan(0.45);
+
+    const polarPart = partitionHemispheres(64.42);
+    expect(polarPart.nh).toBeGreaterThan(0.82);
+    expect(polarPart.sh).toBeLessThan(0.18);
+
+    const pinaSim = simulateClimateTimeline([{ volcano: pinatubo, vei: 6, startMonth: 0 }], 60);
+    expect(pinaSim.peakCoolingC).toBeGreaterThan(0.38);
+    expect(pinaSim.peakCoolingC).toBeLessThan(0.75);
+    expect(pinaSim.peakCoolingMonth).toBeGreaterThanOrEqual(8);
+
+    const tambSim = simulateClimateTimeline([{ volcano: tambora, vei: 7, startMonth: 0 }], 60);
+    expect(tambSim.peakCoolingC).toBeGreaterThan(1.05);
+    expect(tambSim.peakCoolingC).toBeLessThan(1.85);
+    expect(assessClimateImpact(tambSim.peakCoolingC).tier).toBe(3);
+
+    // 多火山叠加降温显著强于单火山
+    const chainSim = simulateClimateTimeline([
+      { volcano: pinatubo, vei: 6, startMonth: 0 },
+      { volcano: grimsvotn, vei: 6, startMonth: 2 }
+    ], 60);
+    expect(chainSim.peakCoolingC).toBeGreaterThan(pinaSim.peakCoolingC);
+
+    const sb = new ClimateSandbox();
+    sb.addOrUpdateVolcano(pinatubo, 6);
+    sb.addOrUpdateVolcano(tambora, 7);
+    expect(sb.chain.length).toBe(2);
+    sb.removeVolcano('273083');
+    expect(sb.chain.length).toBe(1);
+    expect(CLIMATE_PRESETS.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('火脉地震声纳台区分玄武质谐波颤动与高硅构造破裂群震，并输出 16 频段能量谱', () => {
+    const erta = { id: '221080', n: 'Erta Ale', ts: 'Rift zone / Oceanic crust (< 15 km)', rock: 'Basalt / Picro-Basalt', t: 'Shield', y: 2026 };
+    const vesu = { id: '211020', n: 'Vesuvius', ts: 'Subduction zone / Continental crust (> 25 km)', rock: 'Dacite', t: 'Stratovolcano', y: 1944 };
+
+    const pErta = deriveSeismicProfile(erta);
+    const pVesu = deriveSeismicProfile(vesu);
+    expect(pErta.regime).toBe('tremor');
+    expect(pVesu.regime).toBe('vt-swarm');
+    expect(pVesu.dominantHz).toBeGreaterThan(pErta.dominantHz);
+
+    const wNormal = sampleSeismicWave(pErta, 1.25, -1);
+    const wBoosted = sampleSeismicWave(pErta, 1.25, 0.08);
+    expect(wNormal.spectrum16).toHaveLength(16);
+    expect(wBoosted.envelope).toBeGreaterThan(wNormal.envelope);
+  });
+
+  it('极低轨巡航全部航线火山 ID 存在于真实目录且相机姿态前倾指向地平线', () => {
+    const catalog = JSON.parse(readFileSync(new URL('../public/data/volcanoes.json', import.meta.url), 'utf8'));
+    const ids = new Set(catalog.map((v) => v.id));
+    for (const route of CRUISE_ROUTES) {
+      expect(route.volcanoIds.length).toBeGreaterThanOrEqual(4);
+      for (const vid of route.volcanoIds) {
+        expect(ids.has(vid)).toBe(true);
+      }
+    }
+
+    const pts = CRUISE_ROUTES[0].volcanoIds.slice(0, 4).map((id) => {
+      const v = catalog.find((x) => x.id === id);
+      return latLonToVector3(v.la, v.lo, 1);
+    });
+    const curve = new THREE.CatmullRomCurve3(pts, true);
+    const pose = computeHorizonPose(curve, 0.25);
+    expect(pose.altitudeKm).toBeGreaterThan(1000);
+    expect(pose.altitudeKm).toBeLessThan(2600);
+    // 视线方向与天顶法向夹角显著偏离 180°（即非垂直向下俯视球心，而是向前倾斜凝视大气边缘）
+    const viewDir = pose.lookAt.clone().sub(pose.eye).normalize();
+    const downDir = pose.eye.clone().normalize().negate();
+    expect(viewDir.dot(downDir)).toBeLessThan(0.92);
+    expect(computeHeadingDeg(0, 0, 0, 10)).toBe(90);
   });
 });

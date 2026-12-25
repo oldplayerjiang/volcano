@@ -4931,3 +4931,618 @@ body.mode-observatory .portrait-card { display: none !important; }
 .model-note span { font-size: 11px; line-height: 1.6; color: #cbd5e6; }
 .model-note button { position: absolute; right: 8px; top: 6px; border: 0; background: none; color: #9aa8bd; font-size: 16px; cursor: pointer; }
 @media (max-width: 760px) { .model-note { left: 16px; right: 16px; max-width: none; bottom: 160px; } .model-dot span { display: none; } .model-dot { padding: 4px; } }
+
+/* ==========================================================================
+ * 史诗级功能升级：三维地核解剖 / 火山严冬气候沙盒 / 火脉地震声纳台 / 极低轨地平线掠飞
+ * ========================================================================== */
+
+.chapter-item.chapter-cyan { color: #9feeff; }
+.chapter-item.chapter-cyan i { color: #4de1ff; }
+.hotspot-chip.is-cyan {
+  border-color: rgba(77, 225, 255, 0.48);
+  background: linear-gradient(135deg, rgba(56, 214, 255, 0.2), rgba(14, 30, 52, 0.55));
+  color: #dffaff;
+}
+.hotspot-chip.is-cyan i { color: #4de1ff; }
+.chip-cutaway.is-on {
+  border-color: rgba(245, 185, 113, 0.78);
+  background: linear-gradient(135deg, rgba(255, 102, 42, 0.34), rgba(245, 185, 113, 0.22));
+  color: #fff3da;
+  box-shadow: 0 0 18px rgba(255, 106, 48, 0.32);
+}
+.mini-action-cut {
+  border-color: rgba(245, 185, 113, 0.38);
+  color: #ffdca8;
+  background: rgba(245, 185, 113, 0.08);
+}
+.mini-action-cut:hover {
+  border-color: rgba(245, 185, 113, 0.72);
+  background: rgba(245, 185, 113, 0.2);
+  color: #fff7e6;
+}
+.btn-cyan {
+  background: linear-gradient(135deg, rgba(56, 214, 255, 0.26), rgba(24, 112, 186, 0.24));
+  border-color: rgba(98, 232, 255, 0.54);
+  color: #e3faff;
+  font-weight: 600;
+}
+.btn-cyan:hover {
+  background: linear-gradient(135deg, rgba(77, 225, 255, 0.38), rgba(32, 132, 214, 0.34));
+  border-color: rgba(132, 240, 255, 0.82);
+}
+
+/* ---------- 1. 三维地核解剖 HUD 与空间三维投影引线标注 ---------- */
+.cutaway-hud {
+  position: absolute;
+  top: calc(var(--topbar-live-h, 58px) + 44px);
+  left: calc(var(--corridor-left) + (100vw - var(--corridor-left) - var(--corridor-right)) / 2);
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 8px 16px;
+  max-width: calc(100vw - var(--corridor-left) - var(--corridor-right) - 16px);
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(24, 14, 12, 0.92), rgba(10, 14, 24, 0.94));
+  border: 1px solid rgba(245, 185, 113, 0.52);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65), 0 0 28px rgba(255, 110, 48, 0.18);
+  backdrop-filter: blur(16px);
+}
+body.mode-cinema .cutaway-hud {
+  top: 68px;
+  left: 50%;
+  max-width: min(860px, calc(100vw - 32px));
+}
+.cutaway-hud[hidden],
+.cutaway-callouts[hidden] { display: none; }
+.cutaway-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff8dc 0%, #ffb347 55%, #ff511a 100%);
+  box-shadow: 0 0 14px #ff9a3d;
+}
+.cutaway-hud-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cutaway-hud-info strong {
+  font-size: 12.5px;
+  color: #fff0d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cutaway-hud-info small {
+  font-size: 10.5px;
+  color: #a8b4c7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cutaway-slider-wrap {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  color: #d8c3a5;
+}
+.cutaway-slider-wrap input[type='range'] {
+  width: 78px;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+.cutaway-callouts {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.cutaway-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 7px;
+  border-radius: 9px;
+  background: rgba(7, 10, 18, 0.78);
+  border: 1px solid rgba(245, 185, 113, 0.36);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
+  margin-left: 8px;
+  margin-top: -16px;
+}
+.cutaway-pin[hidden] { display: none; }
+.cutaway-pin i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd27d;
+  box-shadow: 0 0 10px #ffb347;
+  flex: none;
+}
+.cutaway-pin b {
+  display: block;
+  font-size: 11px;
+  color: #fff2dc;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.cutaway-pin small {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: rgba(215, 224, 238, 0.72);
+  white-space: nowrap;
+}
+.cutaway-pin.is-focus {
+  border-color: rgba(98, 238, 255, 0.65);
+  background: rgba(8, 18, 32, 0.86);
+}
+.cutaway-pin.is-focus i {
+  background: #4de1ff;
+  box-shadow: 0 0 12px #4de1ff;
+}
+.cutaway-pin.is-focus b { color: #dffaff; }
+
+/* ---------- 2. 行星气候与「火山严冬」多火山并发沙盒控制台 ---------- */
+.climate-hud {
+  position: absolute;
+  top: calc(var(--topbar-live-h, 58px) + 44px);
+  left: calc(var(--corridor-left) + 4px);
+  width: min(378px, calc(100vw - var(--corridor-left) - var(--corridor-right) - 8px));
+  max-height: calc(100vh - var(--topbar-live-h, 58px) - 186px);
+  overflow-y: auto;
+  z-index: 6;
+  padding: 13px 14px;
+  border-radius: 15px;
+  background: linear-gradient(162deg, rgba(10, 17, 29, 0.92), rgba(6, 10, 18, 0.94));
+  border: 1px solid rgba(98, 224, 255, 0.36);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.68), 0 0 32px rgba(56, 214, 255, 0.12);
+  backdrop-filter: blur(18px);
+  scrollbar-width: thin;
+}
+body.mode-cinema .climate-hud {
+  top: 72px;
+  left: 24px;
+  width: min(388px, calc(100vw - 48px));
+  max-height: calc(100vh - 160px);
+}
+.climate-hud[hidden] { display: none; }
+.climate-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.climate-kicker {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: #7ee8ff;
+}
+.climate-head h3 {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-family: var(--font-display);
+  color: #eef8ff;
+}
+.climate-close {
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+}
+.climate-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+.climate-preset-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 215, 255, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: #bcd0e6;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+.climate-preset-pill:hover,
+.climate-preset-pill.is-active {
+  color: #ecfcff;
+  border-color: rgba(98, 232, 255, 0.65);
+  background: rgba(56, 214, 255, 0.18);
+}
+.climate-chain-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.climate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 106, 61, 0.16);
+  border: 1px solid rgba(255, 130, 76, 0.44);
+  font-size: 11px;
+  color: #ffe5cf;
+}
+.climate-chip em {
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #ffb87a;
+}
+.climate-chip button {
+  border: 0;
+  background: none;
+  color: #ffd3b6;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 1px;
+  cursor: pointer;
+}
+.climate-add-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px dashed rgba(98, 232, 255, 0.52);
+  background: rgba(56, 214, 255, 0.09);
+  color: #9feeff;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.climate-add-btn:hover {
+  background: rgba(56, 214, 255, 0.2);
+}
+.climate-chain-hint {
+  font-size: 10px;
+  color: var(--muted);
+}
+.climate-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.climate-kpi {
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.climate-kpi span {
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.climate-kpi b {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: #eef6ff;
+  font-variant-numeric: tabular-nums;
+}
+.climate-kpi.is-cool b {
+  color: #6ceeff;
+}
+.climate-kpi small {
+  font-size: 9.5px;
+  color: #9ab3cc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.climate-hemi {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.climate-hemi-row {
+  display: grid;
+  grid-template-columns: 148px 1fr 34px;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  color: #a9bdd4;
+}
+.hemi-track {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.hemi-track b {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3ce4ff, #c98bff);
+  transition: width 0.2s ease;
+}
+.climate-hemi-row em {
+  font-style: normal;
+  font-family: var(--font-mono);
+  text-align: right;
+  color: #cfefff;
+}
+.climate-curve-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 9px;
+  background: rgba(3, 7, 14, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  margin-bottom: 8px;
+}
+.climate-scrubber {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.climate-play {
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+}
+.climate-range-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.climate-range-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.climate-range-head b {
+  font-family: var(--font-mono);
+  color: var(--gold);
+}
+.climate-range-wrap input[type='range'] {
+  width: 100%;
+  accent-color: #4de1ff;
+  cursor: pointer;
+}
+.climate-impact {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  line-height: 1.55;
+  color: #c7d5e8;
+}
+
+/* ---------- 3. 极低轨火环地平线掠飞航电 HUD ---------- */
+.cruise-hud {
+  position: absolute;
+  top: calc(var(--topbar-live-h, 58px) + 44px);
+  left: calc(var(--corridor-left) + (100vw - var(--corridor-left) - var(--corridor-right)) / 2);
+  transform: translateX(-50%);
+  width: min(680px, calc(100vw - var(--corridor-left) - var(--corridor-right) - 16px));
+  z-index: 7;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(8, 13, 23, 0.86), rgba(5, 8, 15, 0.9));
+  border: 1px solid rgba(245, 185, 113, 0.42);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(16px);
+}
+body.mode-cinema .cruise-hud {
+  top: 66px;
+  left: 50%;
+  width: min(720px, calc(100vw - 32px));
+}
+.cruise-hud[hidden] { display: none; }
+.cruise-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.cruise-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--gold);
+}
+.cruise-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cruise-route-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c2ccd9;
+  font-size: 11px;
+  cursor: pointer;
+}
+.cruise-route-pill:hover,
+.cruise-route-pill.is-active {
+  color: #fff3da;
+  border-color: rgba(245, 185, 113, 0.65);
+  background: rgba(245, 185, 113, 0.18);
+}
+.cruise-actions {
+  display: flex;
+  gap: 5px;
+}
+.sim-stop-btn.is-danger:hover {
+  background: rgba(255, 82, 50, 0.35);
+}
+.cruise-telemetry-row {
+  display: grid;
+  grid-template-columns: 78px 98px 1fr 1fr;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.cruise-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cruise-metric span {
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.cruise-metric b {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: #eef6ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 4. 详情面板：地核联动条与火脉地震声纳台 ---------- */
+.cutaway-inline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(255, 102, 42, 0.14), rgba(245, 185, 113, 0.08));
+  border: 1px solid rgba(245, 185, 113, 0.38);
+}
+.cutaway-inline-bar strong {
+  display: block;
+  font-size: 12.5px;
+  color: #ffe9c7;
+}
+.cutaway-inline-bar small {
+  display: block;
+  font-size: 11px;
+  color: #b7c2d4;
+  margin-top: 2px;
+}
+.cutaway-inline-bar .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+
+.seismic-card {
+  padding: 12px;
+  margin-top: 0;
+  margin-bottom: 14px;
+  border-radius: 13px;
+  background: linear-gradient(160deg, rgba(9, 15, 27, 0.92), rgba(5, 8, 15, 0.96));
+  border: 1px solid rgba(245, 185, 113, 0.28);
+}
+.seismic-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.seismic-head h3 {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: #fff0d6;
+}
+.seismic-canvas {
+  display: block;
+  width: 100%;
+  height: 116px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #050811;
+}
+.seismic-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: 8px 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.seismic-meta b {
+  font-family: var(--font-mono);
+  color: #e6f0ff;
+}
+.seismic-desc {
+  font-size: 11.5px;
+  line-height: 1.58;
+  color: #bcc8db;
+  margin-bottom: 9px !important;
+}
+.seismic-actions {
+  display: flex;
+  gap: 8px;
+}
+.seismic-actions .btn {
+  flex: 1;
+  height: 30px;
+  font-size: 12px;
+}
+.seismic-actions .btn.is-on {
+  border-color: rgba(245, 185, 113, 0.72);
+  background: rgba(245, 185, 113, 0.18);
+  color: #ffe8bf;
+}
+.sim-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sim-actions-row {
+  display: flex;
+  gap: 7px;
+}
+.sim-actions-row .btn {
+  flex: 1;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .cutaway-slider-wrap { display: none; }
+  .cruise-telemetry-row { grid-template-columns: 1fr 1fr; }
+  .climate-hud {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: 52vh;
+  }
+}

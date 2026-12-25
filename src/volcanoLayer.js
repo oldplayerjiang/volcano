@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { latLonToVector3 } from './globe.js';
 import { activityClass } from './i18n.js';
 import { getWindBelt } from './geophysics.js';
+import { CUTAWAY_GLSL_PARS } from './planetaryCutaway.js';
 
 const MARKER_RADIUS = 1.004;
 const CLASS_SIZE = { recent: 11.2, c20: 9.6, historic: 8.5, holocene: 7.5 };
@@ -27,6 +28,7 @@ const _screenVec = new THREE.Vector3();
 const _tipVec = new THREE.Vector3();
 
 const MARKER_VERTEX = /* glsl */ `
+  ${CUTAWAY_GLSL_PARS}
   attribute vec3 aColor;
   attribute float aSize;
   attribute float aVisible;
@@ -43,8 +45,9 @@ const MARKER_VERTEX = /* glsl */ `
     vec3 n = normalize(world.xyz);
     vec3 v = normalize(cameraPosition - world.xyz);
     float facing = smoothstep(0.01, 0.2, dot(n, v));
+    float clipped = isInsideCutawayWedge(n) ? 0.0 : 1.0;
     float breath = aPulse > 0.5 ? (1.0 + 0.14 * sin(uTime * 3.2 + position.x * 19.0 + position.z * 17.0)) : 1.0;
-    vAlpha = facing * aVisible;
+    vAlpha = facing * aVisible * clipped;
     vColor = aColor;
     vHeat = uHeatMode;
     gl_Position = projectionMatrix * viewMatrix * world;
@@ -79,6 +82,7 @@ const MARKER_FRAGMENT = /* glsl */ `
 `;
 
 const SPIKE_VERTEX = /* glsl */ `
+  ${CUTAWAY_GLSL_PARS}
   attribute vec3 aColor;
   attribute float aVisible;
   attribute float aTip;
@@ -96,7 +100,8 @@ const SPIKE_VERTEX = /* glsl */ `
     vec4 world = modelMatrix * vec4(targetPos, 1.0);
     vec3 n = normalize(basePos);
     vec3 v = normalize(cameraPosition - world.xyz);
-    vAlpha = smoothstep(-0.08, 0.16, dot(n, v)) * aVisible * smoothstep(0.01, 0.15, uDeploy);
+    float clipped = isInsideCutawayWedge(n) ? 0.0 : 1.0;
+    vAlpha = smoothstep(-0.08, 0.16, dot(n, v)) * aVisible * clipped * smoothstep(0.01, 0.15, uDeploy);
     vColor = aColor;
     vTip = aTip;
     vWave = 0.5 + 0.5 * sin(uTime * 2.8 - aTip * 3.4 + aPhase);
@@ -264,6 +269,7 @@ export class VolcanoLayer {
     geometry.setAttribute('aPulse', new THREE.BufferAttribute(pulse, 1));
     this.material = new THREE.ShaderMaterial({
       uniforms: {
+        ...(globe.cutaway?.sharedUniforms || {}),
         uScale: { value: 1 },
         uPixelRatio: { value: globe.renderer.getPixelRatio() },
         uTime: { value: 0 },
@@ -390,6 +396,7 @@ export class VolcanoLayer {
 
     this.spikeMaterial = new THREE.ShaderMaterial({
       uniforms: {
+        ...(this.globe.cutaway?.sharedUniforms || {}),
         uDeploy: { value: 0 },
         uTime: { value: 0 }
       },
@@ -663,6 +670,7 @@ export class VolcanoLayer {
     for (let i = 0; i < this.positions.length; i++) {
       if (!this.visible[i]) continue;
       const p = this.positions[i];
+      if (i !== this.selectedIndex && this.globe.isVectorClippedByCutaway?.(p)) continue;
       if (p.dot(v.copy(cam).sub(p)) <= 0) continue;
       if (this.globe.toScreen(p, s)) {
         const dx = s.x - x;

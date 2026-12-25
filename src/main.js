@@ -13,6 +13,9 @@ import { Chronicle, CHRONICLE_EVENTS } from './chronicle.js';
 import { petrogenesisGroups } from './petrology.js';
 import { tRegion, tType, formatActivityYear } from './i18n.js';
 import { openVolcanoModel, closeVolcanoModel, initVolcanoModelControls } from './volcanoModel.js';
+import { classifyDeepPlumbing } from './planetaryCutaway.js';
+import { ClimateSandbox, CLIMATE_PRESETS, assessClimateImpact, buildClimateCurveSvg } from './climateSandbox.js';
+import { OrbitalCruise, CRUISE_ROUTES } from './orbitalCruise.js';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -196,6 +199,16 @@ async function start() {
   const arcBannerText = document.getElementById('arc-banner-text');
   const telemetryCoordsEl = document.getElementById('telemetry-coords');
   const telemetryAltEl = document.getElementById('telemetry-alt');
+  const cutawayHudEl = document.getElementById('cutaway-hud');
+  const cutawayCalloutsEl = document.getElementById('cutaway-callouts');
+  const cutawayTitleEl = document.getElementById('cutaway-hud-title');
+  const cutawaySubEl = document.getElementById('cutaway-hud-sub');
+  const cutawayAzimuthEl = document.getElementById('cutaway-azimuth');
+  const climateHudEl = document.getElementById('climate-hud');
+  const cruiseHudEl = document.getElementById('cruise-hud');
+
+  const escHtml = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   const hashParams = () => new URLSearchParams(location.hash.replace(/^#/, ''));
   function writeHash(values) {
@@ -208,24 +221,359 @@ async function start() {
     history.replaceState(null, '', qs ? `#${qs}` : location.pathname + location.search);
   }
 
+  // ---------- 1. 三维行星地核解剖与深部岩浆根系 ----------
+  const cutawayPinNodes = new Map();
+  const _pinScreen = { x: 0, y: 0 };
+
+  function syncCutawayUi() {
+    const on = Boolean(globe.cutaway?.active);
+    document.getElementById('toggle-cutaway')?.classList.toggle('is-on', on);
+    document.getElementById('toggle-cutaway')?.setAttribute('aria-pressed', String(on));
+    document.getElementById('btn-cutaway-chip')?.classList.toggle('is-active', on);
+    document.getElementById('btn-cutaway-rail')?.classList.toggle('is-active', on);
+    if (cutawayHudEl) cutawayHudEl.hidden = !on;
+    if (cutawayCalloutsEl) cutawayCalloutsEl.hidden = !on;
+    if (!on) return;
+
+    const fv = globe.cutaway.focusVolcano;
+    if (fv) {
+      const info = classifyDeepPlumbing(fv);
+      if (cutawayTitleEl) cutawayTitleEl.textContent = `${fv.zh || fv.n} · ${info.label}`;
+      if (cutawaySubEl) cutawaySubEl.textContent = info.summary;
+    } else {
+      if (cutawayTitleEl) cutawayTitleEl.textContent = '三维行星内部解剖 · 6,371 km 地心直视';
+      if (cutawaySubEl) cutawaySubEl.textContent = '固体内核 5,400°C · 液态外核发电机 · 八大核幔边界超级地幔柱（点击任意火山自动对齐深部通道）';
+    }
+    if (cutawayAzimuthEl) {
+      const normDeg = (((Math.round(globe.cutaway.targetAzimuthDeg) + 180) % 360) + 360) % 360 - 180;
+      cutawayAzimuthEl.value = String(normDeg);
+    }
+  }
+
+  function updateCutawayCallouts() {
+    if (!cutawayCalloutsEl || cutawayCalloutsEl.hidden || !globe.cutaway?.active) return;
+    const anchors = globe.cutaway.getCalloutAnchors();
+    const activeIds = new Set();
+    for (const a of anchors) {
+      activeIds.add(a.id);
+      let node = cutawayPinNodes.get(a.id);
+      if (!node) {
+        node = document.createElement('div');
+        node.className = 'cutaway-pin';
+        node.innerHTML = '<i></i><div><b></b><small></small></div>';
+        cutawayCalloutsEl.appendChild(node);
+        cutawayPinNodes.set(a.id, node);
+      }
+      node.classList.toggle('is-focus', Boolean(a.isFocus));
+      const bEl = node.querySelector('b');
+      const sEl = node.querySelector('small');
+      if (bEl && bEl.textContent !== a.title) bEl.textContent = a.title;
+      if (sEl && sEl.textContent !== a.sub) sEl.textContent = a.sub;
+
+      const vis = globe.toScreen(a.pos, _pinScreen);
+      const isObs = document.body.classList.contains('mode-observatory') && window.innerWidth > 900;
+      const minX = isObs && !document.body.classList.contains('drawer-collapsed') ? 366 : 40;
+      const maxX = isObs && ui?.detailOpen ? globe.width - 575 : globe.width - 175;
+      if (vis && _pinScreen.x > minX && _pinScreen.x < maxX && _pinScreen.y > 118 && _pinScreen.y < globe.height - 96) {
+        node.style.transform = `translate3d(${Math.round(_pinScreen.x)}px, ${Math.round(_pinScreen.y)}px, 0)`;
+        node.hidden = false;
+      } else {
+        node.hidden = true;
+      }
+    }
+    for (const [id, node] of cutawayPinNodes.entries()) {
+      if (!activeIds.has(id)) node.hidden = true;
+    }
+  }
+
+  let orbitalCruise = null;
+
+  function setCutaway(on, { volcano = ui?.currentV || portraitVolcano, fly = true } = {}) {
+    const next = Boolean(on);
+    if (next && orbitalCruise?.active) orbitalCruise.stop();
+    const defaultTarget = volcano || list.find((v) => v.id === '332020') || list[0];
+    globe.cutaway.setEnabled(next, { volcano: defaultTarget, fly });
+    globe.setAutoRotate(false);
+    syncCutawayUi();
+    writeHash({ cutaway: next ? '1' : null });
+    if (ui?.currentV && ui.detailView === 'geophysics') ui.setDetailView('geophysics');
+  }
+
+  function toggleCutaway(volcano) {
+    setCutaway(!globe.cutaway.active, { volcano: volcano || ui?.currentV || portraitVolcano });
+  }
+
+  document.getElementById('toggle-cutaway')?.addEventListener('click', () => toggleCutaway());
+  document.getElementById('btn-cutaway-chip')?.addEventListener('click', () => toggleCutaway());
+  document.getElementById('cutaway-close-btn')?.addEventListener('click', () => setCutaway(false));
+  document.getElementById('cutaway-view-btn')?.addEventListener('click', () => globe.cutaway.flyToOptimalCutawayView(1100));
+  cutawayAzimuthEl?.addEventListener('input', () => {
+    globe.cutaway.setAzimuth(Number(cutawayAzimuthEl.value));
+  });
+
+  // ---------- 2. 行星气候与「火山严冬」多火山并发沙盒 ----------
+  let lastChainSig = '';
+  const climatePresetsEl = document.getElementById('climate-presets');
+
+  const climateSandbox = new ClimateSandbox({
+    onChange: (sb) => {
+      document.getElementById('btn-climate-chip')?.classList.toggle('is-active', sb.active && !climateHudEl?.hidden);
+      document.getElementById('btn-climate-rail')?.classList.toggle('is-active', sb.active && !climateHudEl?.hidden);
+
+      if (!sb.active || !sb.result) {
+        lastChainSig = '';
+        globe.setClimateState({ nhAod: 0, shAod: 0, coolingC: 0 });
+        if (climateHudEl) climateHudEl.hidden = true;
+        return;
+      }
+
+      const sig = sb.chain.map((c) => `${c.volcano.id}:${c.vei}`).join('|');
+      if (sig !== lastChainSig) {
+        lastChainSig = sig;
+        simulator.setChain(sb.chain);
+      }
+
+      const frame = sb.currentFrame || sb.result.frames[0];
+      globe.setClimateState({
+        nhAod: frame.nhAod,
+        shAod: frame.shAod,
+        coolingC: frame.coolingMagC
+      });
+
+      if (climateHudEl && !climateHudEl.hidden) {
+        if (simBanner) simBanner.hidden = true;
+        renderClimateHud(sb, frame);
+      }
+    }
+  });
+
+  function renderClimateHud(sb, frame) {
+    const res = sb.result;
+    if (!res || !frame) return;
+
+    climatePresetsEl?.querySelectorAll('[data-climate-preset]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.climatePreset === sb.activePresetId);
+    });
+
+    const chainBar = document.getElementById('climate-chain-bar');
+    if (chainBar) {
+      const curV = ui?.currentV || portraitVolcano;
+      const canAddCurrent = curV && !sb.chain.some((c) => c.volcano.id === curV.id);
+      chainBar.innerHTML =
+        sb.chain.map((c) => `
+          <span class="climate-chip">
+            <b>${escHtml(c.volcano.zh || c.volcano.n)}</b>
+            <em>VEI ${c.vei}</em>
+            <button type="button" data-remove-chain="${escHtml(c.volcano.id)}" aria-label="移除该火山">×</button>
+          </span>`).join('') +
+        (canAddCurrent
+          ? `<button type="button" class="climate-add-btn" data-add-current-chain>+ 叠加 ${escHtml(curV.zh || curV.n)}</button>`
+          : `<span class="climate-chain-hint">${sb.chain.length < 5 ? '点选地球上任意火山可叠加连锁引爆' : '已达 5 座并发上限'}</span>`);
+    }
+
+    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    const dtSign = frame.deltaT <= -0.005 ? '' : '-';
+    setTxt('climate-dt', `${dtSign}${frame.deltaT.toFixed(2)}°C`);
+    setTxt('climate-peak', `峰值 ${res.minDeltaT.toFixed(2)}°C (第 +${res.peakCoolingMonth} 月)`);
+    setTxt('climate-so2', `${res.totalSo2Mt} Mt`);
+    setTxt('climate-dim', `日照直射削减 ${frame.solarDimPct.toFixed(1)}%`);
+    setTxt('climate-forcing', `${frame.forcingWm2.toFixed(1)} W/m²`);
+    setTxt('climate-aod', `全球 AOD ${frame.globalAod.toFixed(2)}`);
+
+    const nhPct = Math.min(100, Math.round((frame.nhAod / 1.1) * 100));
+    const shPct = Math.min(100, Math.round((frame.shAod / 1.1) * 100));
+    const nhBar = document.getElementById('climate-nh-bar');
+    const shBar = document.getElementById('climate-sh-bar');
+    if (nhBar) nhBar.style.width = `${nhPct}%`;
+    if (shBar) shBar.style.width = `${shPct}%`;
+    setTxt('climate-nh-val', frame.nhAod.toFixed(2));
+    setTxt('climate-sh-val', frame.shAod.toFixed(2));
+
+    const curveSlot = document.getElementById('climate-curve-slot');
+    if (curveSlot) curveSlot.innerHTML = buildClimateCurveSvg(res, sb.month);
+
+    const playBtn = document.getElementById('climate-play');
+    if (playBtn) {
+      playBtn.textContent = sb.playing ? '❚❚' : '▶';
+      playBtn.classList.toggle('is-playing', sb.playing);
+    }
+    setTxt('climate-month-label', `第 +${Math.round(sb.month)} 个月`);
+    const monthRange = document.getElementById('climate-month-range');
+    if (monthRange) monthRange.value = String(Math.round(sb.month));
+
+    const impact = assessClimateImpact(frame.coolingMagC);
+    const impactEl = document.getElementById('climate-impact');
+    if (impactEl) {
+      impactEl.innerHTML = `<b style="color:${impact.color}">● ${escHtml(impact.level)}</b><span>${escHtml(impact.summary)}</span>`;
+    }
+  }
+
+  if (climatePresetsEl) {
+    climatePresetsEl.innerHTML = CLIMATE_PRESETS.map((p) =>
+      `<button type="button" class="climate-preset-pill" data-climate-preset="${escHtml(p.id)}" title="${escHtml(p.desc)}">${escHtml(p.name)}</button>`
+    ).join('');
+    climatePresetsEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-climate-preset]');
+      if (!btn) return;
+      openClimateSandbox({ presetId: btn.dataset.climatePreset });
+    });
+  }
+
+  function openClimateSandbox({ presetId = null, volcano = null, vei = 6, append = false } = {}) {
+    if (orbitalCruise?.active) orbitalCruise.stop();
+    if (climateHudEl) climateHudEl.hidden = false;
+    if (simBanner) simBanner.hidden = true;
+    globe.setPlanetLens('orbit');
+
+    if (presetId) {
+      const p = climateSandbox.loadPreset(presetId, list);
+      if (p) {
+        const firstV = climateSandbox.chain[0]?.volcano;
+        if (firstV) globe.flyTo(firstV.la, firstV.lo, { distance: 2.85, duration: 1500 });
+        ambient.playEruption(climateSandbox.chain[0]?.vei || 7);
+        writeHash({ climate: presetId });
+      }
+    } else if (volcano) {
+      if (append && climateSandbox.active) climateSandbox.addOrUpdateVolcano(volcano, vei);
+      else climateSandbox.setSingle(volcano, vei);
+      globe.flyTo(volcano.la, volcano.lo, { distance: 2.65, duration: 1400 });
+      ambient.playEruption(vei);
+    } else if (!climateSandbox.active) {
+      openClimateSandbox({ presetId: 'tambora-1815' });
+      return;
+    }
+    renderClimateHud(climateSandbox, climateSandbox.currentFrame);
+  }
+
+  document.getElementById('btn-climate-chip')?.addEventListener('click', () => {
+    if (climateHudEl && !climateHudEl.hidden) stopSimulation();
+    else openClimateSandbox({ presetId: climateSandbox.active ? null : 'tambora-1815' });
+  });
+  document.getElementById('climate-close')?.addEventListener('click', () => stopSimulation());
+  document.getElementById('climate-play')?.addEventListener('click', () => climateSandbox.togglePlay());
+  document.getElementById('climate-month-range')?.addEventListener('input', (e) => {
+    climateSandbox.setMonth(Number(e.target.value));
+  });
+  document.getElementById('climate-chain-bar')?.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-remove-chain]');
+    if (rm) {
+      climateSandbox.removeVolcano(rm.dataset.removeChain);
+      if (!climateSandbox.active) stopSimulation();
+      return;
+    }
+    if (e.target.closest('[data-add-current-chain]')) {
+      const curV = ui?.currentV || portraitVolcano;
+      if (curV) openClimateSandbox({ volcano: curV, vei: ui?.simVei || 6, append: true });
+    }
+  });
+
   function stopSimulation() {
     simulator.stop();
+    climateSandbox.clear();
     if (simBanner) simBanner.hidden = true;
+    if (climateHudEl) climateHudEl.hidden = true;
+    writeHash({ climate: null });
   }
 
   function startSimulation(volcano, vei = 6) {
     if (!volcano) return;
-    simulator.start(volcano, vei);
+    if (climateHudEl && !climateHudEl.hidden) {
+      openClimateSandbox({ volcano, vei, append: false });
+      return;
+    }
+    climateSandbox.setSingle(volcano, vei);
+    if (climateHudEl) climateHudEl.hidden = true;
     ambient.playEruption(vei);
     if (simBanner) {
       simBanner.hidden = false;
       simBannerTitle.textContent = `${volcano.zh || volcano.n} · VEI ${vei} 全球兰姆冲击波与风带推演`;
-      simBannerSub.textContent = `${simulator.wind.name} · 影响圈 ${simulator.spec.radiiKm.join(' / ')} km（教学推演 · 非实时预测）`;
+      simBannerSub.textContent = `${simulator.wind.name} · 峰值降温 ${climateSandbox.result?.minDeltaT || '-0.5'}°C（教学推演 · 非实时预测）`;
     }
     globe.flyTo(volcano.la, volcano.lo, { distance: Math.max(globe.distance, 2.38), duration: 1350 });
-    // 通过热点/命令面板启动推演时，同步刷新地物理面板的按钮状态
     if (ui?.currentV && ui.detailView === 'geophysics') ui.setDetailView('geophysics');
   }
+
+  // ---------- 3. 极低轨火环地平线掠飞巡航 ----------
+  const cruiseRoutesEl = document.getElementById('cruise-routes');
+  orbitalCruise = new OrbitalCruise(globe, list, {
+    onWaypoint: (volcano, idx, total) => {
+      layer.setSelected(indexById.get(volcano.id));
+      if (ui?.el?.label) {
+        ui.el.label.innerHTML = `${escHtml(volcano.zh || volcano.n)}${volcano.zh ? `<small>${escHtml(volcano.n)}</small>` : ''}`;
+        ui.el.label.hidden = false;
+      }
+      ambient.playSelect(true);
+      const wpEl = document.getElementById('cruise-wp');
+      if (wpEl) {
+        const elev = typeof volcano.el === 'number' ? `${volcano.el > 0 ? '+' : ''}${volcano.el}m` : '';
+        wpEl.textContent = `[${idx + 1}/${total}] ${volcano.zh || volcano.n} ${elev}`;
+      }
+    },
+    onTelemetry: (data) => {
+      const hdgEl = document.getElementById('cruise-hdg');
+      const altEl = document.getElementById('cruise-alt');
+      const nextEl = document.getElementById('cruise-next');
+      if (hdgEl) hdgEl.textContent = `${String(data.headingDeg).padStart(3, '0')}°`;
+      if (altEl) altEl.textContent = `${data.altitudeKm.toLocaleString('en-US')} KM`;
+      if (nextEl && data.nextVolcano) {
+        nextEl.textContent = `${data.nextVolcano.zh || data.nextVolcano.n} · ${data.distNextKm.toLocaleString('en-US')} km`;
+      }
+    },
+    onStop: () => {
+      if (cruiseHudEl) cruiseHudEl.hidden = true;
+      document.getElementById('btn-cruise-chip')?.classList.remove('is-active');
+      document.getElementById('btn-cruise-rail')?.classList.remove('is-active');
+      writeHash({ cruise: null });
+    }
+  });
+
+  function startOrbitalCruise(routeId = 'ring-of-fire') {
+    tour?.exit();
+    if (scrollStory?.active) scrollStory.exit();
+    if (chronicle?.playing) chronicle.stop();
+    if (globe.cutaway.active) setCutaway(false, { fly: false });
+    const def = orbitalCruise.start(routeId);
+    if (!def) return;
+    globe.setPlanetLens(def.lens || 'orbit');
+    setVisualStyle(def.visualStyle || 'spikes');
+    setPlatesOn(true);
+    if (cruiseHudEl) cruiseHudEl.hidden = false;
+    document.getElementById('btn-cruise-chip')?.classList.add('is-active');
+    document.getElementById('btn-cruise-rail')?.classList.add('is-active');
+    cruiseRoutesEl?.querySelectorAll('[data-cruise-route]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.cruiseRoute === def.id);
+    });
+    const pauseBtn = document.getElementById('cruise-pause');
+    if (pauseBtn) pauseBtn.textContent = '暂停';
+    writeHash({ cruise: def.id });
+  }
+
+  function toggleOrbitalCruise() {
+    if (orbitalCruise.active) orbitalCruise.stop();
+    else startOrbitalCruise('ring-of-fire');
+  }
+
+  if (cruiseRoutesEl) {
+    cruiseRoutesEl.innerHTML = CRUISE_ROUTES.map((r) =>
+      `<button type="button" class="cruise-route-pill" data-cruise-route="${escHtml(r.id)}" title="${escHtml(r.desc)}">${escHtml(r.name)}</button>`
+    ).join('');
+    cruiseRoutesEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cruise-route]');
+      if (btn) startOrbitalCruise(btn.dataset.cruiseRoute);
+    });
+  }
+
+  document.getElementById('btn-cruise-chip')?.addEventListener('click', () => toggleOrbitalCruise());
+  document.getElementById('cruise-exit')?.addEventListener('click', () => orbitalCruise.stop());
+  document.getElementById('cruise-pause')?.addEventListener('click', (e) => {
+    const paused = orbitalCruise.togglePause();
+    e.currentTarget.textContent = paused ? '继续' : '暂停';
+  });
+  document.getElementById('cruise-speed')?.addEventListener('click', (e) => {
+    const next = orbitalCruise.speed >= 2 ? 1 : 2;
+    orbitalCruise.setSpeed(next);
+    e.currentTarget.textContent = `${next}×`;
+  });
 
   document.getElementById('sim-banner-stop')?.addEventListener('click', () => {
     stopSimulation();
@@ -374,12 +722,21 @@ async function start() {
   document.getElementById('portrait-model')?.addEventListener('click', () => {
     if (portraitVolcano) openVolcanoModel(portraitVolcano);
   });
+  document.getElementById('portrait-cutaway')?.addEventListener('click', () => {
+    if (portraitVolcano) setCutaway(true, { volcano: portraitVolcano, fly: true });
+  });
   document.getElementById('portrait-locate')?.addEventListener('click', () => {
     if (portraitVolcano) select(portraitVolcano, { distance: 1.7 });
   });
 
   // 叙事轨：把章节入口收敛为一条电影字幕条
   const railActions = {
+    cutaway: () => toggleCutaway(portraitVolcano || ui?.currentV),
+    climate: () => {
+      if (climateHudEl && !climateHudEl.hidden) stopSimulation();
+      else openClimateSandbox({ presetId: 'tambora-1815' });
+    },
+    cruise: () => toggleOrbitalCruise(),
     tour: () => document.getElementById('btn-tour')?.click(),
     chronicle: () => document.getElementById('btn-chronicle')?.click() || ui.openChronicle(CHRONICLE_EVENTS),
     insights: () => document.getElementById('btn-insights')?.click(),
@@ -392,6 +749,10 @@ async function start() {
   document.querySelectorAll('[data-rail]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.dataset.rail;
+      if (key === 'cutaway' || key === 'climate' || key === 'cruise') {
+        railActions[key]?.();
+        return;
+      }
       if (key === 'tour' || key === 'scroll') {
         document.querySelectorAll('[data-rail]').forEach((b) => b.classList.toggle('is-active', b === btn));
       } else {
@@ -423,6 +784,7 @@ async function start() {
   setMode('cinema');
 
   function select(v, { detailView, distance } = {}) {
+    if (orbitalCruise?.active) orbitalCruise.stop();
     if (compareArcActive) clearCompareArc();
     if (!v) {
       layer.setSelected(-1);
@@ -433,7 +795,7 @@ async function start() {
       updateLayout();
       return;
     }
-    if (simulator.active && simulator.volcano?.id !== v.id) {
+    if (simulator.active && climateHudEl?.hidden && simulator.volcano?.id !== v.id) {
       stopSimulation();
     }
     ambient.playSelect(v.y != null && v.y >= 2000);
@@ -443,10 +805,17 @@ async function start() {
     if (detailView) ui.setDetailView(detailView);
     if (appMode === 'cinema') {
       renderPortrait(v);
-      // 详情异步加载后补齐肖像照片
       setTimeout(() => { if (portraitVolcano?.id === v.id) renderPortrait(v); }, 800);
     }
-    globe.flyTo(v.la, v.lo, distance ? { distance } : {});
+    if (globe.cutaway.active) {
+      globe.cutaway.setFocusVolcano(v, { fly: true });
+      syncCutawayUi();
+    } else {
+      globe.flyTo(v.la, v.lo, distance ? { distance } : {});
+    }
+    if (climateHudEl && !climateHudEl.hidden && climateSandbox.active) {
+      renderClimateHud(climateSandbox, climateSandbox.currentFrame);
+    }
     writeHash({ v: v.id, story: null });
   }
 
@@ -654,6 +1023,13 @@ async function start() {
       }
     },
     onModel: (v) => openVolcanoModel(v),
+    onCutawayFocus: (v) => setCutaway(true, { volcano: v, fly: true }),
+    getCutawayActive: () => Boolean(globe.cutaway?.active),
+    onChainAddEruption: (v, vei) => openClimateSandbox({ volcano: v, vei, append: true }),
+    onOpenClimateSandbox: (v, vei) => {
+      if (v) openClimateSandbox({ volcano: v, vei, append: false });
+      else openClimateSandbox({ presetId: 'tambora-1815' });
+    },
     onThemeSelect: (ids, themeId) => {
       if (!ids || !ids.length) return;
       ui._closeModal(document.getElementById('data-modal'));
@@ -694,6 +1070,26 @@ async function start() {
       else if (cmd.type === 'speed') chronicle.setSpeed(cmd.speed);
     },
     getCommands: () => [
+      {
+        label: '开启 / 闭合「三维行星地核解剖」 (Planetary Cutaway)',
+        desc: '实时剖开地球直视 5,400°C 固态内核、外核磁发电机、超级地幔柱与火山深部通道',
+        keywords: 'cutaway core mantle plume 地核 解剖 剖面 内核 地幔柱 内部',
+        shortcut: 'X',
+        run: () => toggleCutaway()
+      },
+      {
+        label: '打开「火山严冬与无夏之年」多火山气候沙盒',
+        desc: '支持 5 座火山连锁并发引爆，推演 60 个月平流层硫酸盐气溶胶与全球降温曲线',
+        keywords: 'climate winter tambora aerosol so2 气候 严冬 无夏之年 坦博拉 沙盒 降温',
+        run: () => openClimateSandbox({ presetId: 'tambora-1815' })
+      },
+      {
+        label: '启动「极低轨火环地平线掠飞」自动巡航',
+        desc: '以航天器倾斜地平线视角沿环太平洋、东非裂谷与地中海火链低空掠飞',
+        keywords: 'cruise flyover horizon low orbit 掠飞 巡航 地平线 低轨 火环',
+        shortcut: 'C',
+        run: () => toggleOrbitalCruise()
+      },
       {
         label: '切换至「黑曜地幔透视」星球透镜 (Magma X-Ray)',
         desc: '暗黑玄武岩地壳叠加地幔热脉纹理，极致凸显全球火山火环',
@@ -798,6 +1194,7 @@ async function start() {
   let pointerPending = false;
   let lastPick = 0;
   canvas.addEventListener('pointerdown', (e) => {
+    if (orbitalCruise?.active) orbitalCruise.stop();
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     canvas.classList.add('is-dragging');
     ui.hideTooltip();
@@ -878,6 +1275,8 @@ async function start() {
 
   resetBtn?.addEventListener('click', () => {
     tour?.exit();
+    if (orbitalCruise?.active) orbitalCruise.stop();
+    if (globe.cutaway.active) setCutaway(false, { fly: false });
     stopSimulation();
     stopSunCruise();
     clearCompareArc();
@@ -959,8 +1358,15 @@ async function start() {
       if (e.key === 'ArrowLeft') { e.preventDefault(); tour?.prev(); return; }
     }
     if (anyModalOpen) return;
+    if (e.key === 'Escape') {
+      if (orbitalCruise?.active) { orbitalCruise.stop(); return; }
+      if (globe.cutaway?.active) { setCutaway(false); return; }
+      if (climateHudEl && !climateHudEl.hidden) { stopSimulation(); return; }
+    }
     const k = e.key.toLowerCase();
     if (k === 'r') { e.preventDefault(); wanderVolcano(); }
+    else if (k === 'x') { e.preventDefault(); toggleCutaway(); }
+    else if (k === 'c') { e.preventDefault(); toggleOrbitalCruise(); }
     else if (k === 'p') { e.preventDefault(); togglePlates(); }
     else if (k === 'g') { e.preventDefault(); toggleGrid(); }
     else if (k === 'm') { e.preventDefault(); toggleAudio(); }
@@ -1151,9 +1557,12 @@ async function start() {
       }
     }
     globe.update(dt);
+    orbitalCruise?.update(dt);
+    climateSandbox.tick(dt);
     effects?.update(dt, elapsed);
     layer.update(elapsed, dt);
     simulator.update(dt);
+    updateCutawayCallouts();
 
     // 实时刷新轨道高度遥测
     if (telemetryAltEl) {
@@ -1224,7 +1633,14 @@ async function start() {
     .catch((err) => console.warn(err));
 
   const initialParams = hashParams();
-  const hasDeepLink = Boolean(initialParams.get('v') || initialParams.get('story') || initialParams.get('chronicle'));
+  const hasDeepLink = Boolean(
+    initialParams.get('v') ||
+    initialParams.get('story') ||
+    initialParams.get('chronicle') ||
+    initialParams.get('cutaway') ||
+    initialParams.get('climate') ||
+    initialParams.get('cruise')
+  );
   if (!hasDeepLink && globe.playIntro()) {
     document.body.classList.add('intro-playing');
     setTimeout(() => document.body.classList.remove('intro-playing'), 3400);
@@ -1241,12 +1657,30 @@ async function start() {
     if (lensParam && ['orbit', 'magma', 'relief'].includes(lensParam)) {
       globe.setPlanetLens(lensParam);
     }
+    const id = params.get('v');
+    const idx = id ? indexById.get(id) : undefined;
+    if (params.get('cutaway') === '1') {
+      const targetV = idx !== undefined ? list[idx] : undefined;
+      if (targetV) select(targetV);
+      setCutaway(true, { volcano: targetV, fly: true });
+      return;
+    }
+    const climateParam = params.get('climate');
+    if (climateParam) {
+      openClimateSandbox({ presetId: climateParam });
+      return;
+    }
+    const cruiseParam = params.get('cruise');
+    if (cruiseParam) {
+      startOrbitalCruise(cruiseParam);
+      return;
+    }
     const chronicleId = params.get('chronicle');
     if (chronicleId) {
-      const idx = CHRONICLE_EVENTS.findIndex((e) => e.id === chronicleId);
-      if (idx >= 0) {
+      const cIdx = CHRONICLE_EVENTS.findIndex((e) => e.id === chronicleId);
+      if (cIdx >= 0) {
         ui.openChronicle(CHRONICLE_EVENTS);
-        chronicle.go(idx);
+        chronicle.go(cIdx);
         return;
       }
     }
@@ -1258,15 +1692,30 @@ async function start() {
         return;
       }
     }
-    const id = params.get('v');
-    const idx = id ? indexById.get(id) : undefined;
     if (idx !== undefined) select(list[idx]);
   };
   window.addEventListener('hashchange', selectFromHash);
   selectFromHash();
 
   if (import.meta.env.DEV) {
-    window.__volcanoApp = { globe, layer, simulator, ambient, list, ui, select, tour, scrollStory, triggerHotspot, meta };
+    window.__volcanoApp = {
+      globe,
+      layer,
+      simulator,
+      climateSandbox,
+      orbitalCruise,
+      setCutaway,
+      openClimateSandbox,
+      startOrbitalCruise,
+      ambient,
+      list,
+      ui,
+      select,
+      tour,
+      scrollStory,
+      triggerHotspot,
+      meta
+    };
   }
 }
 

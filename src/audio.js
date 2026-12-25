@@ -390,6 +390,81 @@ export function createAmbientAudio() {
     } catch { /* 忽略 */ }
   }
 
+  /**
+   * 火脉地震声纳脉冲：按火山岩浆黏度体制实时声化（用户开启地震声纳或点击人工激发时发声）
+   * @param {'tremor' | 'strombolian' | 'vt-swarm'} regime
+   * @param {number} [strength=1]
+   */
+  function playSeismicPulse(regime = 'strombolian', strength = 1) {
+    if (!started) {
+      if (!start()) return;
+    }
+    if (!ctx || !master) return;
+    try {
+      const now = ctx.currentTime;
+      const amp = Math.min(1.5, Math.max(0.25, Number(strength) || 1));
+      if (regime === 'tremor') {
+        // 连续谐波岩浆湖共振：温暖双谐波低频脉动 (48Hz + 96Hz)
+        const f1 = ctx.createOscillator();
+        const f2 = ctx.createOscillator();
+        f1.type = 'sine';
+        f2.type = 'triangle';
+        f1.frequency.setValueAtTime(48, now);
+        f1.frequency.linearRampToValueAtTime(53, now + 0.45);
+        f2.frequency.setValueAtTime(96, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.46 * amp, now + 0.14);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+        f1.connect(g);
+        f2.connect(g);
+        g.connect(master);
+        f1.start(now);
+        f2.start(now);
+        f1.stop(now + 1.0);
+        f2.stop(now + 1.0);
+      } else if (regime === 'vt-swarm') {
+        // 高硅围岩脆性微破裂 P 波初至 + 热液裂隙 LP 谐振尾波
+        const pOsc = ctx.createOscillator();
+        pOsc.type = 'triangle';
+        pOsc.frequency.setValueAtTime(250, now);
+        pOsc.frequency.exponentialRampToValueAtTime(76, now + 0.14);
+        const pg = ctx.createGain();
+        pg.gain.setValueAtTime(0.001, now);
+        pg.gain.linearRampToValueAtTime(0.42 * amp, now + 0.012);
+        pg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        pOsc.connect(pg).connect(master);
+        pOsc.start(now);
+        pOsc.stop(now + 0.24);
+
+        const lp = ctx.createOscillator();
+        lp.type = 'sine';
+        lp.frequency.setValueAtTime(116, now + 0.06);
+        lp.frequency.exponentialRampToValueAtTime(64, now + 0.68);
+        const lg = ctx.createGain();
+        lg.gain.setValueAtTime(0.001, now + 0.06);
+        lg.gain.linearRampToValueAtTime(0.34 * amp, now + 0.15);
+        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+        lp.connect(lg).connect(master);
+        lp.start(now + 0.06);
+        lp.stop(now + 0.75);
+      } else {
+        // 斯特龙博利气泡团爆破闷响
+        const slug = ctx.createOscillator();
+        slug.type = 'sine';
+        slug.frequency.setValueAtTime(88, now);
+        slug.frequency.exponentialRampToValueAtTime(32, now + 0.52);
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.001, now);
+        sg.gain.linearRampToValueAtTime(0.62 * amp, now + 0.025);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+        slug.connect(sg).connect(master);
+        slug.start(now);
+        slug.stop(now + 0.68);
+      }
+    } catch { /* 忽略 */ }
+  }
+
   return {
     toggle,
     start,
@@ -398,6 +473,7 @@ export function createAmbientAudio() {
     playSelect,
     playFly,
     playEruption,
+    playSeismicPulse,
     get enabled() { return started; }
   };
 }
